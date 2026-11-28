@@ -20,13 +20,23 @@ namespace Pour
     // ---------------------------------------------------------------- theme
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(32, 32, 32);
-        public static readonly Color Card = Color.FromArgb(45, 45, 45);
-        public static readonly Color CardSoft = Color.FromArgb(39, 39, 39);
-        public static readonly Color Field = Color.FromArgb(52, 52, 52);
-        public static readonly Color CardHover = Color.FromArgb(58, 58, 58);
-        public static readonly Color Selected = Color.FromArgb(72, 72, 72);
-        public static readonly Color Border = Color.FromArgb(62, 62, 62);
+        // Dark (default) or OLED (theme=oled in settings.ini): Minibar's OLED look, pure black with #1F1F24 hairlines
+        public static bool Oled;
+        static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        public static Color Bg => Oled ? H(0x000000) : Color.FromArgb(32, 32, 32);
+        public static Color Card => Oled ? H(0x131316) : Color.FromArgb(45, 45, 45);
+        public static Color CardSoft => Oled ? H(0x0D0D10) : Color.FromArgb(39, 39, 39);
+        public static Color Field => Oled ? H(0x1A1A1E) : Color.FromArgb(52, 52, 52);
+        public static Color CardHover => Oled ? H(0x202026) : Color.FromArgb(58, 58, 58);
+        public static Color Selected => Oled ? H(0x2A2A30) : Color.FromArgb(72, 72, 72);
+        public static Color Border => Oled ? H(0x1F1F24) : Color.FromArgb(62, 62, 62);
+        public static Color Track => Oled ? H(0x2A2A30) : Color.FromArgb(68, 68, 68);
+        // 1px outline round cards and fields on OLED (they'd barely show on black otherwise); empty on Dark
+        public static Color Hairline => Oled ? H(0x1F1F24) : Color.Empty;
+        public static Color MenuBack => Oled ? H(0x0D0D10) : Color.FromArgb(40, 40, 40);
+        public static Color MenuHi => Oled ? H(0x1C1C21) : Color.FromArgb(60, 60, 60);
+        public static Color MenuSep => Oled ? H(0x1F1F24) : Color.FromArgb(64, 64, 64);
+        public static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
         public static readonly Color Text = Color.FromArgb(242, 242, 242);
         public static readonly Color Sub = Color.FromArgb(170, 170, 170);
         public static readonly Color Dim = Color.FromArgb(120, 120, 120);
@@ -37,7 +47,6 @@ namespace Pour
         public static readonly Color LogoB = Color.FromArgb(196, 96, 62);
         public static readonly Color Green = Color.FromArgb(76, 195, 138);
         public static readonly Color Red = Color.FromArgb(240, 96, 96);
-        public static readonly Color Track = Color.FromArgb(68, 68, 68);
 
         public static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
         static readonly string UiFamily = FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
@@ -205,6 +214,7 @@ namespace Pour
         public bool EmbedExtras = true;
         public bool AutoUpdate = true;
         public int Parallel = 2;
+        public bool Oled = false;         // theme=oled | dark (the same key Minibar uses)
         public DateTime LastUpdate = DateTime.MinValue;
         public bool FirstRun;
 
@@ -235,6 +245,7 @@ namespace Pour
                         case "extras": s.EmbedExtras = v == "1"; break;
                         case "autoupdate": s.AutoUpdate = v == "1"; break;
                         case "parallel": if (int.TryParse(v, out int p) && p >= 1 && p <= 4) s.Parallel = p; break;
+                        case "theme": s.Oled = v.ToLowerInvariant() == "oled"; break;
                         case "lastupdate": if (long.TryParse(v, out long t)) s.LastUpdate = new DateTime(t); break;
                     }
                 }
@@ -253,7 +264,8 @@ namespace Pour
                     "folder=" + Folder, "mp3=" + B(Mp3), "quality=" + Quality, "playlist=" + B(Playlist),
                     "clipboard=" + B(WatchClipboard), "extras=" + B(EmbedExtras), "autoupdate=" + B(AutoUpdate),
                     "parallel=" + Parallel, "lastupdate=" + LastUpdate.Ticks,
-                    "gif=" + B(Gif), "giffrom=" + GifFrom, "gifto=" + GifTo
+                    "gif=" + B(Gif), "giffrom=" + GifFrom, "gifto=" + GifTo,
+                    "theme=" + (Oled ? "oled" : "dark")
                 }), Encoding.UTF8);
             }
             catch { }
@@ -1004,7 +1016,8 @@ namespace Pour
     // ---------------------------------------------------------------- dark menu
     class DarkColors : ProfessionalColorTable
     {
-        static readonly Color Back = Color.FromArgb(40, 40, 40), Hi = Color.FromArgb(60, 60, 60);
+        static Color Back => Theme.MenuBack;
+        static Color Hi => Theme.MenuHi;
         public override Color ToolStripDropDownBackground => Back;
         public override Color ImageMarginGradientBegin => Back;
         public override Color ImageMarginGradientMiddle => Back;
@@ -1016,7 +1029,7 @@ namespace Pour
         public override Color MenuItemSelectedGradientEnd => Hi;
         public override Color MenuItemPressedGradientBegin => Hi;
         public override Color MenuItemPressedGradientEnd => Hi;
-        public override Color SeparatorDark => Color.FromArgb(64, 64, 64);
+        public override Color SeparatorDark => Theme.MenuSep;
         public override Color SeparatorLight => Back;
         public override Color CheckBackground => Back;
         public override Color CheckSelectedBackground => Hi;

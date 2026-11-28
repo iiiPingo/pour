@@ -39,7 +39,7 @@ namespace Pour
         int ListTop => S(242);
         int RowH => S(62);
         int FooterH => S(36);
-        int SettingsH => S(530);
+        int SettingsH => S(578);
         int VisibleRows => Math.Max(1, Math.Min(MaxRows, app.Dl.Jobs.Count));
         int ListH => app.Dl.Jobs.Count == 0 ? S(92) : VisibleRows * RowH;
 
@@ -157,10 +157,36 @@ namespace Pour
             {
                 int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);         // rounded corners (Win11)
                 int dark = 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);           // dark mode
-                int border = Theme.Border.R | (Theme.Border.G << 8) | (Theme.Border.B << 16);
+            }
+            catch { }
+            ApplyBorder();
+        }
+
+        void ApplyBorder()
+        {
+            try
+            {
+                int border = Theme.ColorRef(Theme.Border);
                 Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);                       // border color
             }
             catch { }
+        }
+
+        // Dark <-> OLED, switched live from Settings
+        public void ApplyTheme(bool oled)
+        {
+            Theme.Oled = oled;
+            BackColor = Theme.Bg;
+            url.BackColor = Theme.Field;
+            clipFrom.BackColor = clipTo.BackColor = Theme.Card;
+            if (IsHandleCreated) ApplyBorder();
+            Invalidate();
+        }
+
+        // OLED only: a 1px outline so cards and fields show on black
+        void Edge(Graphics g, Rectangle r, float rad)
+        {
+            if (Theme.Hairline != Color.Empty) Theme.Stroke(g, r, Theme.Hairline, rad, Math.Max(1, s));
         }
 
         public void Relayout()
@@ -304,6 +330,7 @@ namespace Pour
             Color bg = primary ? (down ? Theme.Accent : hot ? Theme.AccentHover : Theme.Accent) : (down ? Theme.Selected : hot ? Theme.CardHover : Theme.Card);
             Color fg = primary ? Theme.AccentText : Theme.Text;
             Theme.Fill(g, r, bg, S(9));
+            if (!primary) Edge(g, r, S(9));
             int tw = TextRenderer.MeasureText(g, text, fBold, Size.Empty, Measure).Width;
             int iw = glyph == null ? 0 : S(16) + S(8);
             int x = r.X + (r.Width - tw - iw) / 2;
@@ -315,6 +342,7 @@ namespace Pour
         void Segmented(Graphics g, Rectangle r, string[] labels, int selected, string key, Action<int> pick)
         {
             Theme.Fill(g, r, Theme.Card, S(9));
+            Edge(g, r, S(9));
             int n = labels.Length;
             for (int i = 0; i < n; i++)
             {
@@ -363,6 +391,7 @@ namespace Pour
             // link field
             var uf = UrlField;
             Theme.Fill(g, uf, Theme.Field, S(9));
+            Edge(g, uf, S(9));
             if (urlError) Theme.Stroke(g, uf, Theme.Red, S(9), Math.Max(1, s));
             else if (url.Focused) Theme.Stroke(g, uf, Theme.Accent, S(9), Math.Max(1, s));
             IconButton(g, GPaste, new Rectangle(uf.Right - S(36), uf.Y + S(5), S(32), S(32)), "paste", Paste, fIconSmall);
@@ -381,6 +410,7 @@ namespace Pour
                 {
                     var f = ClipField(i);
                     Theme.Fill(g, f, Theme.Card, S(9));
+                    Edge(g, f, S(9));
                     if (clipError) Theme.Stroke(g, f, Theme.Red, S(9), Math.Max(1, s));
                     else if ((i == 0 ? clipFrom : clipTo).Focused) Theme.Stroke(g, f, Theme.Accent, S(9), Math.Max(1, s));
                     TextRenderer.DrawText(g, i == 0 ? "From" : "To", fSmall, new Rectangle(f.X + S(10), f.Y, S(34), f.Height), Theme.Sub, L);
@@ -389,6 +419,7 @@ namespace Pour
             else if (st.Mp3)
             {
                 Theme.Fill(g, qr, Theme.Card, S(9));
+                Edge(g, qr, S(9));
                 TextRenderer.DrawText(g, st.EmbedExtras ? "Best audio, with cover" : "Best audio quality", fBody, qr, Theme.Sub, C);
             }
             else
@@ -586,6 +617,7 @@ namespace Pour
         {
             var c = new Rectangle(Pad, y, W - Pad * 2, rows * rowH);
             Theme.Fill(g, c, Theme.Card, S(10));
+            Edge(g, c, S(10));
             using (var p = new Pen(Theme.Border, Math.Max(1, s)))
                 for (int i = 1; i < rows; i++) g.DrawLine(p, c.X + S(14), y + i * rowH, c.Right - S(14), y + i * rowH);
             return c;
@@ -646,12 +678,14 @@ namespace Pour
             // app
             y = c.Bottom + S(10);
             Section(g, "APP", y);
-            c = Card(g, y + S(20), 3, rh);
-            ToggleRow(g, new Rectangle(c.X, c.Y, c.Width, rh), "Start with Windows", "Waits quietly in the tray", "startup", startWithWindows,
+            c = Card(g, y + S(20), 4, rh);
+            ToggleRow(g, new Rectangle(c.X, c.Y, c.Width, rh), "OLED black", "Pure black background", "oled", st.Oled,
+                () => { st.Oled = !st.Oled; st.Save(); ApplyTheme(st.Oled); });
+            ToggleRow(g, new Rectangle(c.X, c.Y + rh, c.Width, rh), "Start with Windows", "Waits quietly in the tray", "startup", startWithWindows,
                 () => { Settings.StartWithWindows = !startWithWindows; startWithWindows = Settings.StartWithWindows; });
-            ToggleRow(g, new Rectangle(c.X, c.Y + rh, c.Width, rh), "Keep yt-dlp updated", "Checks once a day", "autoupdate", st.AutoUpdate,
+            ToggleRow(g, new Rectangle(c.X, c.Y + rh * 2, c.Width, rh), "Keep yt-dlp updated", "Checks once a day", "autoupdate", st.AutoUpdate,
                 () => { st.AutoUpdate = !st.AutoUpdate; st.Save(); });
-            var upd = new Rectangle(c.X, c.Y + rh * 2, c.Width, rh);
+            var upd = new Rectangle(c.X, c.Y + rh * 3, c.Width, rh);
             RowText(g, upd, "Update yt-dlp", app.UpdateNote.Length > 0 ? app.UpdateNote : "If a site stops working", S(112));
             SmallButton(g, new Rectangle(upd.Right - S(104), upd.Y + S(10), S(92), S(28)), "Update now", "updatenow", app.UpdateNow);
 

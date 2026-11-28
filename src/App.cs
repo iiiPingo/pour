@@ -111,6 +111,7 @@ namespace Pour
         {
             S = settings;
             AppIcon = SystemIcons.Application;
+            Theme.Oled = S.Oled;
             Dl = new Downloader(S);
             Panel = new PourPanel(this);
         }
@@ -123,6 +124,7 @@ namespace Pour
 
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
 
+            Theme.Oled = S.Oled;
             Dl = new Downloader(S);
             Panel = new PourPanel(this);
             menu = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = Theme.Ui(9.5f), ShowImageMargin = false };

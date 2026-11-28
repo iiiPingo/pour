@@ -3,6 +3,10 @@
 <p align="center">A video and audio downloader that lives in the Windows tray. Powered by yt-dlp and ffmpeg.</p>
 <p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
 
+## New in 1.5
+
+- New "OLED black" switch in Settings: a pure black look, the same as Minibar's OLED theme. It changes right away and is off by default.
+
 ## New in 1.4
 
 - New GIF option next to MP4 and MP3. Pick From and To times, up to 60 seconds, and Pour saves just that part as a GIF.

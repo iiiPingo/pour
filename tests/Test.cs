@@ -121,6 +121,25 @@ namespace Pour
             st.Gif = true;
             p.Relayout();
             Save(p, Path.Combine(dir, "main-gif.png"), false);
+
+            // OLED, switched live like the Settings toggle does
+            var darkBg = Theme.Bg;
+            p.ApplyTheme(true);
+            Check("OLED background is pure black", Theme.Bg.ToArgb() == Color.Black.ToArgb() && p.BackColor.ToArgb() == Color.Black.ToArgb());
+            Check("OLED has hairlines", Theme.Hairline != Color.Empty);
+            Save(p, Path.Combine(dir, "oled-main-gif.png"), false);
+            st.Gif = false; p.Relayout();
+            Save(p, Path.Combine(dir, "oled-main-list.png"), false);
+            Save(p, Path.Combine(dir, "oled-settings.png"), true);
+            using (var b = new Bitmap(p.Width, p.Height))
+            {
+                p.RenderTo(b, true);
+                Check("OLED settings draw black", b.GetPixel(2, p.Height / 2).ToArgb() == Color.Black.ToArgb());
+            }
+            p.ApplyTheme(false);
+            Check("back to Dark", Theme.Bg == darkBg && Theme.Hairline == Color.Empty);
+            js.Clear(); p.Relayout();
+            Save(p, Path.Combine(dir, "main-empty-after.png"), false);
         }
     }
 }
