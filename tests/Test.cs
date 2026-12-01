@@ -92,8 +92,219 @@ namespace Pour
                 Check("GIF name", Path.GetFileName(Downloader.FreeGifPath(tmp, "Clip")) == "Clip.gif");
                 File.WriteAllText(Path.Combine(tmp, "Clip.gif"), "x");
                 Check("GIF never overwrites", Path.GetFileName(Downloader.FreeGifPath(tmp, "Clip")) == "Clip (2).gif");
+
+                OsuTests(tmp);
             }
             finally { Directory.Delete(tmp, true); }
+        }
+
+        static void WriteOsuStr(BinaryWriter bw, string s)
+        {
+            if (string.IsNullOrEmpty(s)) { bw.Write((byte)0x00); return; }
+            bw.Write((byte)0x0b);
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(s);
+            int len = bytes.Length;
+            while (len >= 0x80) { bw.Write((byte)((len & 0x7F) | 0x80)); len >>= 7; }
+            bw.Write((byte)len);
+            bw.Write(bytes);
+        }
+
+        static byte[] BuildSyntheticOsr(byte mode, string md5, string player, ushort c300, ushort c100, ushort c50, ushort miss, ushort combo, int mods, DateTime utc)
+        {
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, true))
+            {
+                bw.Write(mode);
+                bw.Write(20250101);
+                WriteOsuStr(bw, md5);
+                WriteOsuStr(bw, player);
+                WriteOsuStr(bw, "replaymd5");
+                bw.Write(c300);
+                bw.Write(c100);
+                bw.Write(c50);
+                bw.Write((ushort)10); // geki
+                bw.Write((ushort)2);  // katu
+                bw.Write(miss);
+                bw.Write(1234567);    // score
+                bw.Write(combo);
+                bw.Write((byte)(miss == 0 ? 1 : 0));
+                bw.Write(mods);
+                WriteOsuStr(bw, ""); // lifebar
+                bw.Write(utc.ToBinary());
+                bw.Flush();
+                return ms.ToArray();
+            }
+        }
+
+        static void OsuTests(string tmp)
+        {
+            // 1. .osr header parsing
+            var when = new DateTime(2026, 6, 15, 14, 30, 0, DateTimeKind.Utc);
+            byte[] rawStd = BuildSyntheticOsr(0, "abc123def4567890", "Anas", 450, 12, 3, 2, 612, (1 << 3) | (1 << 6), when);
+            using (var ms = new MemoryStream(rawStd))
+            {
+                var rep = OsuReplay.Parse(ms, @"C:\replays\Artist - Song [Insane].osr");
+                Check("osr standard mode", rep.GameMode == 0 && rep.IsStandard);
+                Check("osr player name", rep.PlayerName == "Anas");
+                Check("osr beatmap md5", rep.BeatmapMd5 == "abc123def4567890");
+                Check("osr hit counts", rep.Count300 == 450 && rep.Count100 == 12 && rep.Count50 == 3 && rep.CountMiss == 2);
+                Check("osr max combo", rep.MaxCombo == 612);
+                Check("osr mods HD DT", rep.ModsText == "HD DT");
+                double expectedAcc = (300.0 * 450 + 100.0 * 12 + 50.0 * 3) / (300.0 * (450 + 12 + 3 + 2)) * 100.0;
+                Check("osr accuracy calc", Math.Abs(rep.Accuracy - expectedAcc) < 0.0001);
+                Check("osr timestamp", rep.TimestampUtc == when);
+            }
+
+            Check("mods NM", OsuReplay.FormatMods(0) == "NM");
+            Check("mods NC hides DT", OsuReplay.FormatMods((1 << 3) | (1 << 6) | (1 << 9)) == "HD NC");
+            Check("mods PF hides SD", OsuReplay.FormatMods((1 << 4) | (1 << 5) | (1 << 14)) == "HR PF");
+
+            byte[] rawTaiko = BuildSyntheticOsr(1, "md5", "Pingo", 100, 5, 0, 1, 80, 0, when);
+            string taikoFile = Path.Combine(tmp, "taiko.osr");
+            File.WriteAllBytes(taikoFile, rawTaiko);
+            Check("osr non-standard rejected", OsuReplay.TryParse(taikoFile, out var taikoRep, out _) && !taikoRep.IsStandard && taikoRep.ModeName == "osu!taiko");
+
+            string badFile = Path.Combine(tmp, "bad.osr");
+            File.WriteAllBytes(badFile, new byte[] { 0, 1, 2 });
+            Check("osr truncated returns false safely", !OsuReplay.TryParse(badFile, out _, out var badErr) && !string.IsNullOrEmpty(badErr));
+
+            // 2. On-demand replay scanning (Stable, Lazer, Both) + Skins
+            string stableRoot = Path.Combine(tmp, "osu_stable");
+            string stableReplays = Path.Combine(stableRoot, "Replays");
+            string stableSkins = Path.Combine(stableRoot, "Skins");
+            string lazerRoot = Path.Combine(tmp, "osu_lazer");
+            string lazerExports = Path.Combine(lazerRoot, "exports");
+            Directory.CreateDirectory(stableReplays);
+            Directory.CreateDirectory(Path.Combine(stableSkins, "WhiteCat"));
+            Directory.CreateDirectory(Path.Combine(stableSkins, "Aristia"));
+            Directory.CreateDirectory(lazerExports);
+
+            string sOld = Path.Combine(stableReplays, "stable_old.osr");
+            string sNew = Path.Combine(stableReplays, "stable_new.osr");
+            string lNew = Path.Combine(lazerExports, "lazer_newest.osr");
+            File.WriteAllBytes(sOld, rawStd);
+            File.WriteAllBytes(sNew, rawStd);
+            File.WriteAllBytes(lNew, rawStd);
+            var t0 = DateTime.UtcNow.AddMinutes(-10);
+            File.SetLastWriteTimeUtc(sOld, t0);
+            File.SetLastWriteTimeUtc(sNew, t0.AddMinutes(3));
+            File.SetLastWriteTimeUtc(lNew, t0.AddMinutes(6));
+
+            Check("scan Stable finds newest stable replay",
+                OsuPaths.FindNewestReplay(OsuSource.Stable, stableRoot, lazerRoot, out var f1) == sNew && f1 == OsuSource.Stable);
+            Check("scan Lazer finds newest lazer replay",
+                OsuPaths.FindNewestReplay(OsuSource.Lazer, stableRoot, lazerRoot, out var f2) == lNew && f2 == OsuSource.Lazer);
+            Check("scan Both picks newest across both",
+                OsuPaths.FindNewestReplay(OsuSource.Both, stableRoot, lazerRoot, out var f3) == lNew && f3 == OsuSource.Lazer);
+            File.SetLastWriteTimeUtc(sNew, t0.AddMinutes(9));
+            Check("scan Both switches when Stable is newer",
+                OsuPaths.FindNewestReplay(OsuSource.Both, stableRoot, lazerRoot, out var f4) == sNew && f4 == OsuSource.Stable);
+
+            var skins = OsuPaths.ListSkins(stableRoot);
+            Check("skins include Default and sorted folders", skins.Count == 3 && skins[0] == "Default" && skins[1] == "Aristia" && skins[2] == "WhiteCat");
+
+            // 3. danser-go settings & args + Compact Discord + NVENC fallback
+            var opt = new OsuRenderOptions
+            {
+                ReplayPath = sNew,
+                Source = OsuSource.Stable,
+                StableRoot = stableRoot,
+                LazerRoot = lazerRoot,
+                Skin = "WhiteCat",
+                Quality = OsuQuality.CompactDiscord,
+                Dim = 85,
+                PpCounter = true,
+                HitError = false,
+                Storyboard = true,
+                Volume = 65,
+                OutputDir = Path.Combine(tmp, "out"),
+                OutputName = "play"
+            };
+            var dArgs = DanserConfig.BuildArgs(opt.ReplayPath, "pour", opt.OutputName);
+            Check("danser args include replay/settings/out/record",
+                dArgs.Contains("-replay=" + sNew) && dArgs.Contains("-settings=pour") && dArgs.Contains("-out=play") && dArgs.Contains("-record"));
+
+            string jsonNvenc = DanserConfig.BuildSettingsJson(opt, true);
+            var parsed = MiniJson.ParseObject(jsonNvenc);
+            var rec = parsed["Recording"] as System.Collections.Generic.Dictionary<string, object>;
+            var x264 = rec["libx264"] as System.Collections.Generic.Dictionary<string, object>;
+            var aac = rec["aac"] as System.Collections.Generic.Dictionary<string, object>;
+            var gen = parsed["General"] as System.Collections.Generic.Dictionary<string, object>;
+            var sk = parsed["Skin"] as System.Collections.Generic.Dictionary<string, object>;
+            var gp = parsed["Gameplay"] as System.Collections.Generic.Dictionary<string, object>;
+            var pp = gp["PPCounter"] as System.Collections.Generic.Dictionary<string, object>;
+            var hit = gp["HitErrorMeter"] as System.Collections.Generic.Dictionary<string, object>;
+            var pf = parsed["Playfield"] as System.Collections.Generic.Dictionary<string, object>;
+            var bg = pf["Background"] as System.Collections.Generic.Dictionary<string, object>;
+            var dim = bg["Dim"] as System.Collections.Generic.Dictionary<string, object>;
+            var au = parsed["Audio"] as System.Collections.Generic.Dictionary<string, object>;
+
+            Check("danser compact uses 720p60 and 420k/96k",
+                Convert.ToInt32(rec["FrameWidth"]) == 1280 && Convert.ToInt32(rec["FrameHeight"]) == 720
+                && Equals(x264["Bitrate"], "420k") && Equals(aac["Bitrate"], "96k"));
+            Check("danser encoder NVENC when available", Equals(rec["Encoder"], "h264_nvenc"));
+            Check("danser paths/skin/dim/volume/toggles",
+                Equals(gen["OsuSongsDir"], OsuPaths.StableSongsDir(stableRoot))
+                && Equals(sk["CurrentSkin"], "WhiteCat")
+                && Math.Abs(Convert.ToDouble(dim["Normal"]) - 0.85) < 0.01
+                && Math.Abs(Convert.ToDouble(au["GeneralVolume"]) - 0.65) < 0.01
+                && Equals(pp["Show"], true) && Equals(hit["Show"], false) && Equals(bg["LoadStoryboards"], true));
+
+            Check("NVENC error detection and libx264 fallback",
+                DanserConfig.SelectEncoder(true, false) == "h264_nvenc"
+                && DanserConfig.SelectEncoder(true, true) == "libx264"
+                && DanserConfig.SelectEncoder(false, false) == "libx264"
+                && DanserConfig.LooksLikeNvencError("Error initializing output stream: nvenc OpenEncodeSessionEx failed"));
+
+            string jsonCpu = DanserConfig.BuildSettingsJson(new OsuRenderOptions { Quality = OsuQuality.P1080_60, OutputDir = tmp }, false);
+            var recCpu = MiniJson.ParseObject(jsonCpu)["Recording"] as System.Collections.Generic.Dictionary<string, object>;
+            Check("danser 1080p60 fallback uses libx264",
+                Convert.ToInt32(recCpu["FrameWidth"]) == 1920 && Convert.ToInt32(recCpu["FrameHeight"]) == 1080 && Equals(recCpu["Encoder"], "libx264"));
+
+            Check("MP4 free path", Path.GetFileName(DanserConfig.FreeMp4Path(tmp, "Play")) == "Play.mp4");
+            File.WriteAllText(Path.Combine(tmp, "Play.mp4"), "x");
+            Check("MP4 never overwrites", Path.GetFileName(DanserConfig.FreeMp4Path(tmp, "Play")) == "Play (2).mp4");
+
+            // 4. settings.ini round-trip & pink accent override / restore
+            string ini = Path.Combine(tmp, "settings.ini");
+            var defSet = new Settings();
+            Check("osu! Mode off by default", !defSet.OsuMode && defSet.OsuDim == 85 && defSet.ThemeMode == ThemeMode.Dark);
+
+            var custom = new Settings
+            {
+                Folder = Path.Combine(tmp, "Out"),
+                ThemeMode = ThemeMode.Light,
+                Accent = "#4CA8FF",
+                OsuMode = true,
+                OsuSource = "both",
+                OsuStableDir = stableRoot,
+                OsuLazerDir = lazerRoot,
+                OsuSkin = "WhiteCat",
+                OsuQuality = "compact",
+                OsuDim = 90,
+                OsuPp = false,
+                OsuHitError = true,
+                OsuStoryboard = true,
+                OsuVolume = 55
+            };
+            custom.Save(ini);
+            var loaded = Settings.Load(ini);
+            Check("settings.ini round-trip",
+                loaded.ThemeMode == ThemeMode.Light && loaded.Accent == "#4CA8FF" && loaded.OsuMode
+                && loaded.OsuSource == "both" && loaded.OsuStableDir == stableRoot && loaded.OsuLazerDir == lazerRoot
+                && loaded.OsuSkin == "WhiteCat" && loaded.OsuQuality == "compact"
+                && loaded.OsuDim == 90 && !loaded.OsuPp && loaded.OsuHitError && loaded.OsuStoryboard && loaded.OsuVolume == 55);
+
+            // Pink accent override & clean restore
+            Theme.SetMode(ThemeMode.Dark);
+            Theme.SetAccent(loaded.AccentColor);
+            Check("saved accent applied when osu! off", Theme.Accent.ToArgb() == Color.FromArgb(76, 168, 255).ToArgb());
+            Theme.SetAccent(Theme.OsuPink);
+            Check("pink accent active when osu! on", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb() && Theme.LogoB.ToArgb() != Theme.DefaultLogoB.ToArgb());
+            Theme.SetAccent(loaded.AccentColor);
+            Check("saved accent restored when osu! off", Theme.Accent.ToArgb() == Color.FromArgb(76, 168, 255).ToArgb() && loaded.Accent == "#4CA8FF");
+            Theme.SetAccent(Theme.DefaultAccent);
+            Check("default terracotta restores default logo", Theme.LogoA.ToArgb() == Theme.DefaultLogoA.ToArgb() && Theme.LogoB.ToArgb() == Theme.DefaultLogoB.ToArgb());
         }
 
         static void Save(PourPanel p, string file, bool settings)
@@ -101,6 +312,13 @@ namespace Pour
             p.Relayout();
             if (settings) p.ShowSettings();
             using (var b = new Bitmap(p.Width, p.Height)) { p.RenderTo(b, settings); b.Save(file, ImageFormat.Png); }
+        }
+
+        static void SavePage(PourPanel p, string file, NavPage page)
+        {
+            p.SwitchPageForTest(page);
+            p.Relayout();
+            using (var b = new Bitmap(p.Width, p.Height)) { p.RenderPageTo(b, page); b.Save(file, ImageFormat.Png); }
         }
 
         static void Pictures(string dir)
@@ -140,6 +358,48 @@ namespace Pour
             Check("back to Dark", Theme.Bg == darkBg && Theme.Hairline == Color.Empty);
             js.Clear(); p.Relayout();
             Save(p, Path.Combine(dir, "main-empty-after.png"), false);
+
+            // osu! Mode renders (Dark, OLED, Light, Non-standard)
+            st.OsuMode = true;
+            st.OsuQuality = "compact";
+            app.RefreshAppearance();
+            Check("osu! Mode switches active accent to pink", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb());
+            p.SetReplayForTest(new OsuReplay
+            {
+                FilePath = @"C:\osu!\Replays\Anas -xi - FREEDOM DiVE [FOUR DIMENSIONS] (2026-12-01).osr",
+                GameMode = 0,
+                PlayerName = "Anas",
+                BeatmapMd5 = "7f3a91c0deadbeef",
+                Count300 = 1984,
+                Count100 = 14,
+                Count50 = 1,
+                CountMiss = 2,
+                MaxCombo = 1842,
+                Mods = (1 << 3) | (1 << 4), // HD HR
+                TimestampUtc = new DateTime(2026, 12, 1, 18, 0, 0, DateTimeKind.Utc),
+                SourceHint = OsuSource.Stable
+            });
+            SavePage(p, Path.Combine(dir, "osu-dark.png"), NavPage.Osu);
+
+            p.ApplyTheme(ThemeMode.Oled);
+            SavePage(p, Path.Combine(dir, "osu-oled.png"), NavPage.Osu);
+
+            p.ApplyTheme(ThemeMode.Light);
+            SavePage(p, Path.Combine(dir, "osu-light.png"), NavPage.Osu);
+
+            p.ApplyTheme(ThemeMode.Dark);
+            p.SetReplayForTest(new OsuReplay
+            {
+                FilePath = @"C:\osu!\Replays\TaikoMap.osr",
+                GameMode = 1,
+                PlayerName = "Anas",
+                SourceHint = OsuSource.Lazer
+            });
+            SavePage(p, Path.Combine(dir, "osu-nonstandard.png"), NavPage.Osu);
+
+            st.OsuMode = false;
+            app.RefreshAppearance();
+            Check("turning osu! Mode off restores default terracotta", Theme.Accent.ToArgb() == Theme.DefaultAccent.ToArgb());
         }
     }
 }

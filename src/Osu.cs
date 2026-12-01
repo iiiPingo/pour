@@ -626,6 +626,9 @@ namespace Pour
 
     static class DanserConfig
     {
+        public static string SelectEncoder(bool nvencAvailable, bool nvencFailed = false) =>
+            nvencAvailable && !nvencFailed ? "h264_nvenc" : "libx264";
+
         public static string BuildSettingsJson(OsuRenderOptions opt, bool useNvenc, string baseDefaultJson = null)
         {
             var root = MiniJson.ParseObject(baseDefaultJson);
@@ -688,10 +691,10 @@ namespace Pour
             {
                 // Tuned so typical 1.5-2.5 min plays stay under Discord's 10 MB upload cap
                 x264["RateControl"] = "vbr";
-                x264["Bitrate"] = "480k";
+                x264["Bitrate"] = "420k";
                 x264["Preset"] = "medium";
                 x264["Profile"] = "high";
-                x264["AdditionalOptions"] = "-maxrate 540k -bufsize 960k";
+                x264["AdditionalOptions"] = "-maxrate 480k -bufsize 840k";
             }
             else
             {
@@ -706,10 +709,10 @@ namespace Pour
             if (compact)
             {
                 nvenc["RateControl"] = "vbr";
-                nvenc["Bitrate"] = "480k";
+                nvenc["Bitrate"] = "420k";
                 nvenc["Preset"] = "p5";
                 nvenc["Profile"] = "high";
-                nvenc["AdditionalOptions"] = "-maxrate 540k -bufsize 960k";
+                nvenc["AdditionalOptions"] = "-maxrate 480k -bufsize 840k";
             }
             else
             {
