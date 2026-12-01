@@ -442,26 +442,51 @@ namespace Pour
             }).GetAwaiter().GetResult();
             Check("NVENC missing MP4 retries once with CPU libx264", nvAttemptsEmpty == 2 && resAfterEmpty == "cpu-fallback.mp4");
 
-            // Upload host failover (pomf -> uguu non-video HEAD -> litterbox), progress, cancellation & pre-upload embed guard
+            // Upload host failover (Catbox -> Litterbox), progress, cancellation & pre-upload embed guard
             string fakeMp4 = Path.Combine(tmp, "upload-test.mp4");
             File.WriteAllBytes(fakeMp4, new byte[4096]);
             var uploadHostsSeen = new System.Collections.Generic.List<string>();
             var headUrlsSeen = new System.Collections.Generic.List<string>();
             string seenUploadProgress = "";
 
+            using (var catboxHandler = new MockHttpHandler(req =>
+            {
+                string u = req.RequestUri.ToString();
+                if (req.Method == HttpMethod.Post)
+                {
+                    uploadHostsSeen.Add(u);
+                    if (u == OsuEngine.CatboxApiUrl)
+                        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("https://files.catbox.moe/abc123.mp4", Encoding.UTF8, "text/plain") };
+                }
+                else if (req.Method == HttpMethod.Head && u == "https://files.catbox.moe/abc123.mp4")
+                {
+                    headUrlsSeen.Add(u);
+                    var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
+                    r.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+                    return r;
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }))
+            {
+                string primaryUrl = OsuEngine.UploadVideoAsync(fakeMp4, (msg, _) => seenUploadProgress = msg, CancellationToken.None, catboxHandler).GetAwaiter().GetResult();
+                Check("UploadVideoAsync uses Catbox primary with HEAD Content-Type video/ and live progress",
+                    primaryUrl == "https://files.catbox.moe/abc123.mp4"
+                    && uploadHostsSeen.Count == 1
+                    && uploadHostsSeen[0] == OsuEngine.CatboxApiUrl
+                    && headUrlsSeen.Contains("https://files.catbox.moe/abc123.mp4")
+                    && seenUploadProgress.StartsWith("Uploading ") && seenUploadProgress.EndsWith("%"));
+            }
+
+            uploadHostsSeen.Clear();
+            headUrlsSeen.Clear();
             using (var uploadHandler = new MockHttpHandler(req =>
             {
                 string u = req.RequestUri.ToString();
                 if (req.Method == HttpMethod.Post)
                 {
                     uploadHostsSeen.Add(u);
-                    if (u == OsuEngine.PomfUploadUrl)
+                    if (u == OsuEngine.CatboxApiUrl)
                         return new HttpResponseMessage(HttpStatusCode.BadGateway);
-                    if (u == OsuEngine.UguuUploadUrl)
-                        return new HttpResponseMessage(HttpStatusCode.OK)
-                        {
-                            Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://uguu.se/notvideo.html\"}]}", Encoding.UTF8, "application/json")
-                        };
                     if (u == OsuEngine.LitterboxApiUrl)
                         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("https://litter.catbox.moe/xyz789.mp4", Encoding.UTF8, "text/plain") };
                 }
@@ -474,22 +499,17 @@ namespace Pour
                         r.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
                         return r;
                     }
-                    var htmlResp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
-                    htmlResp.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/html");
-                    return htmlResp;
                 }
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             }))
             {
-                string finalUrl = OsuEngine.UploadVideoAsync(fakeMp4, (msg, _) => seenUploadProgress = msg, CancellationToken.None, uploadHandler).GetAwaiter().GetResult();
-                Check("UploadVideoAsync fails over non-mp4/non-video hosts and verifies HEAD Content-Type video/",
+                string finalUrl = OsuEngine.UploadVideoAsync(fakeMp4, null, CancellationToken.None, uploadHandler).GetAwaiter().GetResult();
+                Check("UploadVideoAsync fails over from Catbox to Litterbox and verifies HEAD Content-Type video/",
                     finalUrl == "https://litter.catbox.moe/xyz789.mp4"
-                    && uploadHostsSeen.Count == 3
-                    && uploadHostsSeen[0] == OsuEngine.PomfUploadUrl
-                    && uploadHostsSeen[1] == OsuEngine.UguuUploadUrl
-                    && uploadHostsSeen[2] == OsuEngine.LitterboxApiUrl
-                    && headUrlsSeen.Contains("https://litter.catbox.moe/xyz789.mp4")
-                    && seenUploadProgress.StartsWith("Uploading ") && seenUploadProgress.EndsWith("%"));
+                    && uploadHostsSeen.Count == 2
+                    && uploadHostsSeen[0] == OsuEngine.CatboxApiUrl
+                    && uploadHostsSeen[1] == OsuEngine.LitterboxApiUrl
+                    && headUrlsSeen.Contains("https://litter.catbox.moe/xyz789.mp4"));
             }
 
             // Cancellation aborts active upload cleanly without failing over
@@ -518,7 +538,7 @@ namespace Pour
             using (var bigHandler = new MockHttpHandler(req =>
             {
                 if (req.Method == HttpMethod.Post)
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://pomf.lain.la/f/bigslim.mp4\"}]}", Encoding.UTF8, "application/json") };
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("https://files.catbox.moe/bigslim.mp4", Encoding.UTF8, "text/plain") };
                 var hr = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
                 hr.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
                 return hr;
@@ -533,7 +553,7 @@ namespace Pour
                         return Task.FromResult(dstPath);
                     }).GetAwaiter().GetResult();
                 Check("Pre-upload guard re-encodes >25 MB into temp file, deletes temp upload copy, and preserves original MP4",
-                    bigUrl == "https://pomf.lain.la/f/bigslim.mp4"
+                    bigUrl == "https://files.catbox.moe/bigslim.mp4"
                     && compressorSrc == bigMp4
                     && !string.IsNullOrEmpty(compressorDst) && !File.Exists(compressorDst)
                     && File.Exists(bigMp4) && new FileInfo(bigMp4).Length == 26L * 1024L * 1024L);
@@ -863,7 +883,7 @@ namespace Pour
                     uploadCalls++;
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
-                        Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://pomf.lain.la/f/cached1.mp4\"}]}", Encoding.UTF8, "application/json")
+                        Content = new StringContent("https://files.catbox.moe/cached1.mp4", Encoding.UTF8, "text/plain")
                     };
                 }
                 var hr = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
@@ -874,7 +894,7 @@ namespace Pour
                 string link1 = WaitTask(p.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip1 = txt; return true; }, CancellationToken.None));
                 string link2 = WaitTask(p.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip2 = txt; return true; }, CancellationToken.None));
                 Check("Copy link uploads once after Render & open and reuses cached URL on repeat clicks",
-                    uploadCalls == 1 && link1 == "https://pomf.lain.la/f/cached1.mp4"
+                    uploadCalls == 1 && link1 == "https://files.catbox.moe/cached1.mp4"
                     && link2 == link1 && clip1 == link1 && clip2 == link1
                     && p.OsuUploadedUrlForTest == link1);
             }
@@ -884,7 +904,7 @@ namespace Pour
             using (var mockRenderLinkHandler = new MockHttpHandler(req =>
             {
                 if (req.Method == HttpMethod.Post)
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://pomf.lain.la/f/test99.mp4\"}]}", Encoding.UTF8, "application/json") };
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("https://files.catbox.moe/test99.mp4", Encoding.UTF8, "text/plain") };
                 var hr = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
                 hr.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
                 return hr;
@@ -893,8 +913,8 @@ namespace Pour
                 WaitTask(p.RunRenderAsLinkForTestAsync(testRendered, mockRenderLinkHandler, copied => clipboardLink = copied));
             }
             Check("Render as link sets link status and copies URL",
-                clipboardLink == "https://pomf.lain.la/f/test99.mp4"
-                && p.OsuUploadedUrlForTest == "https://pomf.lain.la/f/test99.mp4"
+                clipboardLink == "https://files.catbox.moe/test99.mp4"
+                && p.OsuUploadedUrlForTest == "https://files.catbox.moe/test99.mp4"
                 && p.OsuStatusForTest.StartsWith("Link copied"));
             SavePage(p, Path.Combine(dir, "osu-link-done.png"), NavPage.Osu);
 

@@ -1513,13 +1513,12 @@ namespace Pour
         static bool? nvencSupported;
 
         public static readonly object CancelUploadSentinel = new object();
-        public const string PomfUploadUrl = "https://pomf.lain.la/upload.php";
-        public const string UguuUploadUrl = "https://uguu.se/upload";
+        public const long CatboxMaxBytes = 200L * 1024L * 1024L;
+        public const string CatboxApiUrl = "https://catbox.moe/user/api.php";
         public const string LitterboxApiUrl = "https://litterbox.catbox.moe/resources/internals/api.php";
-        public const long UguuMaxBytes = 128L * 1024L * 1024L;
         public const long DiscordProxySafeMaxBytes = 25L * 1024L * 1024L;
         public const long UploadTargetMaxBytes = 22L * 1024L * 1024L;
-        public const int UploadHostStallTimeoutMs = 20000;
+        public const int UploadHostStallTimeoutMs = 25000;
 
         sealed class UploadHostSpec
         {
@@ -1527,21 +1526,25 @@ namespace Pour
             public string Endpoint;
             public string FileField;
             public long MaxBytes;
-            public bool IsPomfJson;
             public Dictionary<string, string> ExtraFields;
         }
 
         static readonly UploadHostSpec[] UploadHosts =
         {
-            new UploadHostSpec { Name = "pomf.lain.la", Endpoint = PomfUploadUrl, FileField = "files[]", MaxBytes = long.MaxValue, IsPomfJson = true },
-            new UploadHostSpec { Name = "uguu.se", Endpoint = UguuUploadUrl, FileField = "files[]", MaxBytes = UguuMaxBytes, IsPomfJson = true },
+            new UploadHostSpec
+            {
+                Name = "Catbox",
+                Endpoint = CatboxApiUrl,
+                FileField = "fileToUpload",
+                MaxBytes = CatboxMaxBytes,
+                ExtraFields = new Dictionary<string, string> { { "reqtype", "fileupload" } }
+            },
             new UploadHostSpec
             {
                 Name = "Litterbox",
                 Endpoint = LitterboxApiUrl,
                 FileField = "fileToUpload",
                 MaxBytes = 1024L * 1024L * 1024L,
-                IsPomfJson = false,
                 ExtraFields = new Dictionary<string, string> { { "reqtype", "fileupload" }, { "time", "72h" } }
             }
         };
@@ -1568,39 +1571,11 @@ namespace Pour
             return u.AbsolutePath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
         }
 
-        public static string ParseUploadUrlFromResponse(string body, bool isPomfJson)
+        public static string ParseUploadUrlFromResponse(string body)
         {
             if (string.IsNullOrWhiteSpace(body)) return null;
             string trimmed = body.Trim();
-            if (!isPomfJson)
-                return IsDirectMp4Url(trimmed) ? trimmed : null;
-
-            try
-            {
-                var obj = MiniJson.ParseObject(trimmed);
-                if (obj.TryGetValue("success", out var succ) && succ is bool ok && !ok)
-                    return null;
-                if (obj.TryGetValue("files", out var filesObj) && filesObj is IEnumerable filesEnum)
-                {
-                    foreach (var item in filesEnum)
-                    {
-                        if (item is IDictionary fDict && fDict.Contains("url"))
-                        {
-                            string u = Convert.ToString(fDict["url"], CultureInfo.InvariantCulture)?.Trim();
-                            if (IsDirectMp4Url(u)) return u;
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            var m = Regex.Match(trimmed, "\"url\"\\s*:\\s*\"([^\"]+\\.mp4(?:\\?[^\"]*)?)\"", RegexOptions.IgnoreCase);
-            if (m.Success)
-            {
-                string u = Regex.Unescape(m.Groups[1].Value).Trim();
-                if (IsDirectMp4Url(u)) return u;
-            }
-            return null;
+            return IsDirectMp4Url(trimmed) ? trimmed : null;
         }
 
         public static string FormatUploadProgress(long sentBytes, long totalBytes)
@@ -1741,7 +1716,7 @@ namespace Pour
                         if (!resp.IsSuccessStatusCode) return null;
                         string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                         Touch();
-                        string candidateUrl = ParseUploadUrlFromResponse(body, host.IsPomfJson);
+                        string candidateUrl = ParseUploadUrlFromResponse(body);
                         if (!IsDirectMp4Url(candidateUrl)) return null;
                         if (!await VerifyVideoEmbedUrlAsync(http, candidateUrl, hostCts.Token).ConfigureAwait(false)) return null;
                         return candidateUrl;

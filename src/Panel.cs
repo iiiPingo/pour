@@ -1943,7 +1943,7 @@ namespace Pour
                     }, !hasLink, true, true, true);
                 Button(g, new Rectangle(bx + cw + bgap, by, cw, S(28)),
                     copiedFlash && osuCopiedWhat == "link" ? "Copied!" : "Copy link", GLink, "osucopylink", StartCopyOrUploadLink, hasLink, true, true, true,
-                    "Upload video and copy a direct Discord-embeddable link");
+                    "Upload to Catbox and copy a Discord-embeddable link");
                 Button(g, new Rectangle(bx + (cw + bgap) * 2, by, cwLast, S(28)),
                     "Open folder", GFolder, "osuopen", () => app.ShowFileInFolder(osuOutputPath, OsuPaths.OsuOutputDir(app.S.Folder)), false, true, true, true);
             }
