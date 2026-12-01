@@ -17,172 +17,6 @@ using Microsoft.Win32;
 
 namespace Pour
 {
-    // ---------------------------------------------------------------- theme
-    static class Theme
-    {
-        // Dark (default) or OLED (theme=oled in settings.ini): Minibar's OLED look, pure black with #1F1F24 hairlines
-        public static bool Oled;
-        static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
-        public static Color Bg => Oled ? H(0x000000) : Color.FromArgb(32, 32, 32);
-        public static Color Card => Oled ? H(0x131316) : Color.FromArgb(45, 45, 45);
-        public static Color CardSoft => Oled ? H(0x0D0D10) : Color.FromArgb(39, 39, 39);
-        public static Color Field => Oled ? H(0x1A1A1E) : Color.FromArgb(52, 52, 52);
-        public static Color CardHover => Oled ? H(0x202026) : Color.FromArgb(58, 58, 58);
-        public static Color Selected => Oled ? H(0x2A2A30) : Color.FromArgb(72, 72, 72);
-        public static Color Border => Oled ? H(0x1F1F24) : Color.FromArgb(62, 62, 62);
-        public static Color Track => Oled ? H(0x2A2A30) : Color.FromArgb(68, 68, 68);
-        // 1px outline round cards and fields on OLED (they'd barely show on black otherwise); empty on Dark
-        public static Color Hairline => Oled ? H(0x1F1F24) : Color.Empty;
-        public static Color MenuBack => Oled ? H(0x0D0D10) : Color.FromArgb(40, 40, 40);
-        public static Color MenuHi => Oled ? H(0x1C1C21) : Color.FromArgb(60, 60, 60);
-        public static Color MenuSep => Oled ? H(0x1F1F24) : Color.FromArgb(64, 64, 64);
-        public static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
-        public static readonly Color Text = Color.FromArgb(242, 242, 242);
-        public static readonly Color Sub = Color.FromArgb(170, 170, 170);
-        public static readonly Color Dim = Color.FromArgb(120, 120, 120);
-        public static readonly Color Accent = Color.FromArgb(208, 100, 74);
-        public static readonly Color AccentHover = Color.FromArgb(226, 122, 95);
-        public static readonly Color AccentText = Color.FromArgb(255, 248, 244);
-        public static readonly Color LogoA = Color.FromArgb(92, 26, 27);
-        public static readonly Color LogoB = Color.FromArgb(196, 96, 62);
-        public static readonly Color Green = Color.FromArgb(76, 195, 138);
-        public static readonly Color Red = Color.FromArgb(240, 96, 96);
-
-        public static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
-        static readonly string UiFamily = FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
-
-        // Lexend (built into the exe, same as Minibar): Medium for normal text, Bold for names, headings and buttons
-        public static Font Ui(float size) => AppFonts.Make(AppFonts.Medium, size, false) ?? new Font(UiFamily, size);
-        public static Font UiBold(float size) => AppFonts.Make(AppFonts.Bold, size, true) ?? new Font(UiFamily, size, FontStyle.Bold);
-
-        static bool FontExists(string name)
-        {
-            try { using (var f = new Font(name, 10)) return f.Name == name; } catch { return false; }
-        }
-
-        public static GraphicsPath Round(RectangleF r, float rad)
-        {
-            var p = new GraphicsPath();
-            float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
-            if (d < 1) { p.AddRectangle(r); return p; }
-            p.AddArc(r.X, r.Y, d, d, 180, 90);
-            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
-        }
-
-        public static void Fill(Graphics g, RectangleF r, Color c, float rad)
-        {
-            if (r.Width < 1 || r.Height < 1) return;
-            using (var p = Round(r, rad)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
-        }
-
-        public static void Stroke(Graphics g, RectangleF r, Color c, float rad, float w = 1)
-        {
-            using (var p = Round(r, rad)) using (var pen = new Pen(c, w)) g.DrawPath(pen, p);
-        }
-
-        // app logo: red-brown squircle with a pour-over dripper
-        public static void DrawLogo(Graphics g, RectangleF r)
-        {
-            using (var path = Round(r, r.Width * 0.24f))
-            using (var b = new LinearGradientBrush(new PointF(r.X, r.Y), new PointF(r.Right, r.Bottom), LogoA, LogoB))
-                g.FillPath(b, path);
-            DrawDripper(g, new RectangleF(r.X + r.Width * 0.24f, r.Y + r.Height * 0.22f, r.Width * 0.52f, r.Height * 0.57f), Color.White, r.Width >= 40 ? (Color?)LogoA : null);
-        }
-
-        // dripper glyph inside a box: rim, cone, falling drop, cup line
-        public static void DrawDripper(Graphics g, RectangleF box, Color c, Color? rib = null)
-        {
-            Func<float, float, PointF> P = (u, v) => new PointF(box.X + u * box.Width, box.Y + v * box.Height);
-            using (var b = new SolidBrush(c))
-            {
-                FillRound(g, b, RectangleF.FromLTRB(box.X, box.Y, box.Right, box.Y + box.Height * 0.123f), box.Height * 0.05f);
-                g.FillPolygon(b, new[] { P(0.096f, 0.10f), P(0.904f, 0.10f), P(0.587f, 0.526f), P(0.413f, 0.526f) });
-                g.FillPolygon(b, Drop(box.X + box.Width * 0.5f, box.Y + box.Height * 0.585f, box.Height * 0.22f));
-                FillRound(g, b, RectangleF.FromLTRB(P(0.115f, 0).X, P(0, 0.877f).Y, P(0.885f, 0).X, box.Bottom), box.Height * 0.06f);
-            }
-            if (rib.HasValue)
-                using (var pen = new Pen(rib.Value, Math.Max(1f, box.Width * 0.03f)))
-                    for (int k = -1; k <= 1; k++) g.DrawLine(pen, P(0.5f + k * 0.144f, 0.175f), P(0.5f + k * 0.048f, 0.44f));
-        }
-
-        static void FillRound(Graphics g, Brush b, RectangleF r, float rad)
-        {
-            using (var p = Round(r, Math.Max(0.5f, rad))) g.FillPath(b, p);
-        }
-
-        // teardrop, point up, top at (cx, top), total height h
-        static PointF[] Drop(float cx, float top, float h)
-        {
-            float w = h * 0.72f;
-            var pts = new PointF[64];
-            for (int i = 0; i < pts.Length; i++)
-            {
-                double t = 2 * Math.PI * i / pts.Length;
-                double x = Math.Sin(t) * Math.Sin(t / 2), y = -Math.Cos(t);
-                pts[i] = new PointF(cx + (float)(x * w * 0.62), top + (float)((y + 1) / 2 * h));
-            }
-            return pts;
-        }
-    }
-
-    // ---------------------------------------------------------------- Lexend, built into the exe
-    // One PrivateFontCollection per file (GDI+ Font objects) plus AddFontMemResourceEx (so TextRenderer and the
-    // link box find the same faces). The memory stays allocated for the life of the process. Lexend-Medium.ttf is
-    // family "Lexend Medium" (Regular style); Lexend-Bold.ttf is family "Lexend" with only a Bold face.
-    static class AppFonts
-    {
-        public static FontFamily Medium, Bold;
-        static readonly System.Drawing.Text.PrivateFontCollection[] pfc =
-            { new System.Drawing.Text.PrivateFontCollection(), new System.Drawing.Text.PrivateFontCollection() };
-
-        [DllImport("gdi32.dll")] static extern IntPtr AddFontMemResourceEx(IntPtr pb, uint cb, IntPtr pdv, ref uint pcFonts);
-
-        static AppFonts()
-        {
-            try
-            {
-                var names = new[] { "fonts.Lexend-Medium.ttf", "fonts.Lexend-Bold.ttf" };
-                for (int i = 0; i < names.Length; i++)
-                {
-                    byte[] data;
-                    using (var st = typeof(AppFonts).Assembly.GetManifestResourceStream(names[i]))
-                    {
-                        if (st == null) return;
-                        data = new byte[st.Length];
-                        int read = 0;
-                        while (read < data.Length) { int n = st.Read(data, read, data.Length - read); if (n <= 0) break; read += n; }
-                    }
-                    IntPtr mem = Marshal.AllocCoTaskMem(data.Length);   // never freed: GDI and GDI+ read from it
-                    Marshal.Copy(data, 0, mem, data.Length);
-                    pfc[i].AddMemoryFont(mem, data.Length);
-                    uint count = 0;
-                    if (AddFontMemResourceEx(mem, (uint)data.Length, IntPtr.Zero, ref count) == IntPtr.Zero) return;
-                }
-                if (pfc[0].Families.Length == 0 || pfc[1].Families.Length == 0) return;
-                Medium = pfc[0].Families[0];
-                Bold = pfc[1].Families[0];
-            }
-            catch { Medium = Bold = null; }
-        }
-
-        public static Font Make(FontFamily f, float size, bool bold)
-        {
-            if (f == null) return null;
-            try
-            {
-                var want = bold ? FontStyle.Bold : FontStyle.Regular;
-                var other = bold ? FontStyle.Regular : FontStyle.Bold;
-                var style = f.IsStyleAvailable(want) ? want : f.IsStyleAvailable(other) ? other : (FontStyle?)null;
-                return style == null ? null : new Font(f, size, style.Value);
-            }
-            catch { return null; }
-        }
-    }
-
     // ---------------------------------------------------------------- native
     static class Native
     {
@@ -214,20 +48,43 @@ namespace Pour
         public bool EmbedExtras = true;
         public bool AutoUpdate = true;
         public int Parallel = 2;
-        public bool Oled = false;         // theme=oled | dark (the same key Minibar uses)
+        public ThemeMode ThemeMode = ThemeMode.Dark;
+        public bool Oled
+        {
+            get => ThemeMode == ThemeMode.Oled;
+            set => ThemeMode = value ? ThemeMode.Oled : ThemeMode.Dark;
+        }
+        public string Accent = Theme.Hex(Theme.DefaultAccent);
+        public Color AccentColor => Theme.TryHex(Accent, out var c) ? c : Theme.DefaultAccent;
+
+        // osu! Mode (off by default)
+        public bool OsuMode = false;
+        public string OsuSource = "";       // "" (auto) | stable | lazer | both
+        public string OsuStableDir = "";
+        public string OsuLazerDir = "";
+        public string OsuSkin = "Default";
+        public string OsuQuality = "1080p60"; // 1080p60 | 720p60 | compact
+        public int OsuDim = 85;
+        public bool OsuPp = true;
+        public bool OsuHitError = true;
+        public bool OsuStoryboard = false;
+        public int OsuVolume = 80;
+
         public DateTime LastUpdate = DateTime.MinValue;
         public bool FirstRun;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour");
         static string FilePath => Path.Combine(Dir, "settings.ini");
 
-        public static Settings Load()
+        public static Settings Load() => Load(FilePath);
+
+        public static Settings Load(string path)
         {
             var s = new Settings();
             try
             {
-                if (!File.Exists(FilePath)) { s.FirstRun = true; return s; }
-                foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8))
+                if (!File.Exists(path)) { s.FirstRun = true; return s; }
+                foreach (var line in File.ReadAllLines(path, Encoding.UTF8))
                 {
                     int i = line.IndexOf('=');
                     if (i <= 0) continue;
@@ -245,7 +102,19 @@ namespace Pour
                         case "extras": s.EmbedExtras = v == "1"; break;
                         case "autoupdate": s.AutoUpdate = v == "1"; break;
                         case "parallel": if (int.TryParse(v, out int p) && p >= 1 && p <= 4) s.Parallel = p; break;
-                        case "theme": s.Oled = v.ToLowerInvariant() == "oled"; break;
+                        case "theme": s.ThemeMode = Theme.ParseMode(v); break;
+                        case "accent": if (Theme.TryHex(v, out var ac)) s.Accent = Theme.Hex(ac); break;
+                        case "osumode": s.OsuMode = v == "1"; break;
+                        case "osusource": if (new[] { "stable", "lazer", "both" }.Contains(v.ToLowerInvariant())) s.OsuSource = v.ToLowerInvariant(); break;
+                        case "osustabledir": s.OsuStableDir = v; break;
+                        case "osulazerdir": s.OsuLazerDir = v; break;
+                        case "osuskin": if (v.Length > 0) s.OsuSkin = v; break;
+                        case "osuquality": if (new[] { "1080p60", "720p60", "compact" }.Contains(v.ToLowerInvariant())) s.OsuQuality = v.ToLowerInvariant(); break;
+                        case "osudim": if (int.TryParse(v, out int dim)) s.OsuDim = Math.Max(0, Math.Min(100, dim)); break;
+                        case "osupp": s.OsuPp = v == "1"; break;
+                        case "osuhiterror": s.OsuHitError = v == "1"; break;
+                        case "osustoryboard": s.OsuStoryboard = v == "1"; break;
+                        case "osuvolume": if (int.TryParse(v, out int vol)) s.OsuVolume = Math.Max(0, Math.Min(100, vol)); break;
                         case "lastupdate": if (long.TryParse(v, out long t)) s.LastUpdate = new DateTime(t); break;
                     }
                 }
@@ -254,18 +123,25 @@ namespace Pour
             return s;
         }
 
-        public void Save()
+        public void Save() => Save(FilePath);
+
+        public void Save(string path)
         {
             try
             {
-                Directory.CreateDirectory(Dir);
-                File.WriteAllText(FilePath, string.Join("\r\n", new[]
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, string.Join("\r\n", new[]
                 {
                     "folder=" + Folder, "mp3=" + B(Mp3), "quality=" + Quality, "playlist=" + B(Playlist),
                     "clipboard=" + B(WatchClipboard), "extras=" + B(EmbedExtras), "autoupdate=" + B(AutoUpdate),
                     "parallel=" + Parallel, "lastupdate=" + LastUpdate.Ticks,
                     "gif=" + B(Gif), "giffrom=" + GifFrom, "gifto=" + GifTo,
-                    "theme=" + (Oled ? "oled" : "dark")
+                    "theme=" + Theme.ModeName(ThemeMode), "accent=" + Accent,
+                    "osumode=" + B(OsuMode), "osusource=" + OsuSource,
+                    "osustabledir=" + OsuStableDir, "osulazerdir=" + OsuLazerDir,
+                    "osuskin=" + OsuSkin, "osuquality=" + OsuQuality,
+                    "osudim=" + OsuDim, "osupp=" + B(OsuPp), "osuhiterror=" + B(OsuHitError),
+                    "osustoryboard=" + B(OsuStoryboard), "osuvolume=" + OsuVolume
                 }), Encoding.UTF8);
             }
             catch { }
@@ -336,6 +212,23 @@ namespace Pour
         }
 
         public static bool Ready => File.Exists(YtDlp) && File.Exists(Path.Combine(FfmpegDir, "ffmpeg.exe"));
+        public static bool FfmpegReady => File.Exists(Path.Combine(FfmpegDir, "ffmpeg.exe"));
+
+        public static async Task EnsureFfmpegAsync(Action<string> status)
+        {
+            Directory.CreateDirectory(Dir);
+            if (!File.Exists(BundledFfmpeg))
+            {
+                var onPath = FindFfmpegOnPath();
+                if (onPath != null) { FfmpegDir = onPath; return; }
+                string zip = Path.Combine(Dir, "ffmpeg.zip");
+                await Download(FfmpegUrl, zip, p => status("Getting ffmpeg " + p));
+                status("Unpacking ffmpeg…");
+                await Task.Run(() => Unzip(zip));
+                if (!File.Exists(BundledFfmpeg)) throw new Exception("couldn't unpack ffmpeg");
+            }
+            FfmpegDir = Dir;
+        }
 
         public static async Task EnsureAsync(Action<string> status)
         {
@@ -683,7 +576,7 @@ namespace Pour
             foreach (var j in Jobs.Where(j => j.State == JobState.Running)) { j.CancelRequested = true; KillTree(j.Proc); }
         }
 
-        static void KillTree(Process p)
+        public static void KillTree(Process p)
         {
             try
             {
@@ -981,7 +874,7 @@ namespace Pour
                     g.Clear(Color.Transparent);
                     var disc = new RectangleF(big * 0.02f, big * 0.02f, big * 0.96f, big * 0.96f);
                     bool active = progress >= 0 && !done && !error;
-                    Color fill = error ? Theme.Red : done ? Theme.Green : active ? Color.FromArgb(255, 64, 38, 32) : Theme.Accent;
+                    Color fill = error ? Theme.Red : done ? Theme.Green : active ? Theme.Mix(Theme.Accent, Color.Black, 0.72f) : Theme.Accent;
                     using (var b = new SolidBrush(fill)) g.FillEllipse(b, disc);
                     if (active)
                     {
@@ -1010,50 +903,6 @@ namespace Pour
                     return ico;
                 }
             }
-        }
-    }
-
-    // ---------------------------------------------------------------- dark menu
-    class DarkColors : ProfessionalColorTable
-    {
-        static Color Back => Theme.MenuBack;
-        static Color Hi => Theme.MenuHi;
-        public override Color ToolStripDropDownBackground => Back;
-        public override Color ImageMarginGradientBegin => Back;
-        public override Color ImageMarginGradientMiddle => Back;
-        public override Color ImageMarginGradientEnd => Back;
-        public override Color MenuBorder => Theme.Border;
-        public override Color MenuItemBorder => Hi;
-        public override Color MenuItemSelected => Hi;
-        public override Color MenuItemSelectedGradientBegin => Hi;
-        public override Color MenuItemSelectedGradientEnd => Hi;
-        public override Color MenuItemPressedGradientBegin => Hi;
-        public override Color MenuItemPressedGradientEnd => Hi;
-        public override Color SeparatorDark => Theme.MenuSep;
-        public override Color SeparatorLight => Back;
-        public override Color CheckBackground => Back;
-        public override Color CheckSelectedBackground => Hi;
-        public override Color CheckPressedBackground => Hi;
-    }
-
-    class DarkRenderer : ToolStripProfessionalRenderer
-    {
-        public DarkRenderer() : base(new DarkColors()) { RoundedEdges = false; }
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-        {
-            e.TextColor = e.Item.Enabled ? Theme.Text : Theme.Dim;
-            base.OnRenderItemText(e);
-        }
-        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
-        {
-            e.ArrowColor = Theme.Sub;
-            base.OnRenderArrow(e);
-        }
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
-        {
-            using (var f = new Font(Theme.IconFont, 9f))
-                TextRenderer.DrawText(e.Graphics, "", f, e.ImageRectangle, Theme.Accent,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
 }

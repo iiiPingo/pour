@@ -8,7 +8,7 @@
     <ApplicationIcon>pour.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Pour</Product>
     <Description>Pour - video and audio downloader</Description>
@@ -28,5 +28,6 @@
     <!-- Lexend, the same files Minibar uses (SIL Open Font License 1.1, see src/fonts/OFL.txt) -->
     <EmbeddedResource Include="fonts\Lexend-Medium.ttf" LogicalName="fonts.Lexend-Medium.ttf" />
     <EmbeddedResource Include="fonts\Lexend-Bold.ttf" LogicalName="fonts.Lexend-Bold.ttf" />
+    <EmbeddedResource Include="pour.ico" LogicalName="pour.ico" />
   </ItemGroup>
 </Project>

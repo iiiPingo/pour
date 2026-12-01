@@ -70,10 +70,14 @@ namespace Pour
         }
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0x031D) app.OnClipboard();
-            else if (m.Msg == 0x0312) app.OnHotkey();
-            else if (m.Msg == Native.WM_SHOWPOUR) app.ShowPanel();
-            else if (m.Msg == Native.WM_EXITPOUR) app.ExitSoon();
+            try
+            {
+                if (m.Msg == 0x031D) app.OnClipboard();
+                else if (m.Msg == 0x0312) app.OnHotkey();
+                else if (m.Msg == Native.WM_SHOWPOUR) app.ShowPanel();
+                else if (m.Msg == Native.WM_EXITPOUR) app.ExitSoon();
+            }
+            catch (Exception ex) { Log.Crash(ex); }
             base.WndProc(ref m);
         }
         public void Dispose()
@@ -88,11 +92,12 @@ namespace Pour
     {
         public readonly Settings S;
         public readonly Downloader Dl;
-        public readonly Icon AppIcon;
+        public Icon AppIcon => Theme.AppIcon;
         public readonly PourPanel Panel;
         public string Status = "";
         public bool StatusIsError;
         public string UpdateNote = "";
+        public double OsuProgress = -1;
 
         readonly NotifyIcon tray;
         readonly ContextMenuStrip menu;
@@ -110,8 +115,8 @@ namespace Pour
         internal App(Settings settings, Downloader unused)
         {
             S = settings;
-            AppIcon = SystemIcons.Application;
-            Theme.Oled = S.Oled;
+            Theme.SetMode(S.ThemeMode);
+            Theme.SetAccent(S.OsuMode ? Theme.OsuPink : S.AccentColor);
             Dl = new Downloader(S);
             Panel = new PourPanel(this);
         }
@@ -122,19 +127,18 @@ namespace Pour
             if (S.FirstRun) { Settings.StartWithWindows = true; S.Save(); }
             else Settings.RepairRunPath();
 
-            try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
-
-            Theme.Oled = S.Oled;
+            Theme.SetMode(S.ThemeMode);
+            Theme.SetAccent(S.OsuMode ? Theme.OsuPink : S.AccentColor);
             Dl = new Downloader(S);
             Panel = new PourPanel(this);
             menu = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = Theme.Ui(9.5f), ShowImageMargin = false };
-            menu.Opening += (o, e) => { BuildMenu(); e.Cancel = false; };
+            menu.Opening += (o, e) => { try { BuildMenu(); e.Cancel = false; } catch (Exception ex) { Log.Crash(ex); } };
             menu.Closed += (o, e) => ReleasePanel();
 
             tray = new NotifyIcon { Text = "Pour", Visible = true, ContextMenuStrip = menu };
             tray.Icon = TrayArt.Render(-1, false, false);
-            tray.MouseClick += (o, e) => { if (e.Button == MouseButtons.Left) TogglePanel(); };
-            tray.BalloonTipClicked += (o, e) => { var a = balloonAction; balloonAction = null; a?.Invoke(); };
+            tray.MouseClick += (o, e) => { try { if (e.Button == MouseButtons.Left) TogglePanel(); } catch (Exception ex) { Log.Crash(ex); } };
+            tray.BalloonTipClicked += (o, e) => { try { var a = balloonAction; balloonAction = null; a?.Invoke(); } catch (Exception ex) { Log.Crash(ex); } };
             // replacing a notification closes the old one: that must not wipe the new one's click
             tray.BalloonTipClosed += (o, e) => { if ((DateTime.Now - balloonShown).TotalMilliseconds > 1000) balloonAction = null; };
 
@@ -149,13 +153,21 @@ namespace Pour
             Dl.Finished += OnFinished;
 
             tick = new System.Windows.Forms.Timer { Interval = 400 };
-            tick.Tick += (o, e) => UpdateTray();
+            tick.Tick += (o, e) => { try { UpdateTray(); } catch (Exception ex) { Log.Crash(ex); } };
             tick.Start();
 
             lastClip = Fmt.OnlyUrls(ReadClipboard()).FirstOrDefault();
 
             _ = SetupAsync();
             if (!startHidden) Panel.ShowNearTray();
+        }
+
+        public void RefreshAppearance()
+        {
+            Theme.SetMode(S.ThemeMode);
+            Theme.SetAccent(S.OsuMode ? Theme.OsuPink : S.AccentColor);
+            Panel.ApplyAppearance();
+            if (tray != null) UpdateTray(true);
         }
 
         // ------------------------------------------------------------ setup
@@ -194,13 +206,17 @@ namespace Pour
         }
 
         // ------------------------------------------------------------ tray
-        void UpdateTray()
+        public void UpdateTray(bool forceIcon = false)
         {
+            if (tray == null) return;
             var running = Dl.Jobs.Where(j => j.State == JobState.Running).ToList();
             bool flashing = DateTime.Now < flashUntil;
-            double prog = running.Count > 0 ? running.Average(j => j.Phase == "Finishing" ? 1 : Math.Max(0, j.Progress)) : (Dl.Jobs.Any(j => j.State == JobState.Queued) ? 0 : -1);
-            string key = flashing ? (flashError ? "err" : "done") : prog < 0 ? "idle" : ((int)(prog * 40)).ToString();
-            if (key != lastIconKey)
+            bool osuBusy = OsuEngine.IsBusy;
+            double prog = running.Count > 0 ? running.Average(j => j.Phase == "Finishing" ? 1 : Math.Max(0, j.Progress))
+                : osuBusy ? (OsuProgress >= 0 ? OsuProgress : 0.05)
+                : (Dl.Jobs.Any(j => j.State == JobState.Queued) ? 0 : -1);
+            string key = Theme.Accent.ToArgb() + ":" + (flashing ? (flashError ? "err" : "done") : prog < 0 ? "idle" : ((int)(prog * 40)).ToString());
+            if (forceIcon || key != lastIconKey)
             {
                 lastIconKey = key;
                 var old = tray.Icon;
@@ -208,7 +224,10 @@ namespace Pour
                 old?.Dispose();
             }
             int queued = Dl.Jobs.Count(j => j.State == JobState.Queued);
-            string tip = running.Count + queued == 0 ? "Pour" : "Pour · " + running.Count + " pouring" + (prog >= 0 ? " · " + (int)(prog * 100) + "%" : "") + (queued > 0 ? " · " + queued + " waiting" : "");
+            string tip = running.Count + queued > 0
+                ? "Pour · " + running.Count + " pouring" + (prog >= 0 ? " · " + (int)(prog * 100) + "%" : "") + (queued > 0 ? " · " + queued + " waiting" : "")
+                : osuBusy ? "Pour · rendering replay" + (OsuProgress >= 0 ? " · " + (int)(OsuProgress * 100) + "%" : "")
+                : "Pour";
             if (tip.Length > 63) tip = tip.Substring(0, 63);
             if (tray.Text != tip) tray.Text = tip;
         }
@@ -221,6 +240,16 @@ namespace Pour
         }
 
         public void ShowPanel() { if (!Panel.Visible) Panel.ShowNearTray(); else Panel.Activate(); }
+
+        public void NotifyOsuDone(bool ok, string title, string pathOrError)
+        {
+            flashUntil = DateTime.Now.AddSeconds(4);
+            flashError = !ok;
+            UpdateTray(true);
+            if (Panel.Visible) return;
+            if (ok) Balloon("Rendered replay", title, ToolTipIcon.None, () => ShowFileInFolder(pathOrError));
+            else Balloon("Couldn't render replay", pathOrError ?? title, ToolTipIcon.Warning, ShowPanel);
+        }
 
         void Balloon(string title, string text, ToolTipIcon icon, Action click)
         {
@@ -301,15 +330,31 @@ namespace Pour
             catch { ShowInFolder(j); }
         }
 
-        public void ShowInFolder(Job j)
+        public void ShowFileInFolder(string path)
         {
             try
             {
-                if (j.FilePath != null && File.Exists(j.FilePath)) Process.Start("explorer.exe", "/select,\"" + j.FilePath + "\"");
+                if (!string.IsNullOrEmpty(path) && File.Exists(path)) Process.Start("explorer.exe", "/select,\"" + path + "\"");
                 else OpenFolder();
             }
             catch { }
         }
+
+        public bool CopyFileToClipboard(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+                ignoreClipUntil = DateTime.Now.AddSeconds(1);
+                var files = new System.Collections.Specialized.StringCollection();
+                files.Add(path);
+                Clipboard.SetFileDropList(files);
+                return true;
+            }
+            catch (Exception ex) { Log.Crash(ex); return false; }
+        }
+
+        public void ShowInFolder(Job j) => ShowFileInFolder(j.FilePath);
 
         public void ChangeFolder()
         {
@@ -334,7 +379,7 @@ namespace Pour
         {
             // also covers first-time setup and an update that's already running
             if (!Dl.ToolsReady || !File.Exists(Tools.YtDlp)) { Say("Busy, try again in a moment"); return; }
-            if (Dl.Jobs.Any(j => j.State == JobState.Running)) { Say("Wait for downloads to finish"); return; }
+            if (Dl.Jobs.Any(j => j.State == JobState.Running) || OsuEngine.IsBusy) { Say("Wait for active work to finish"); return; }
             bool wasReady = Dl.ToolsReady;
             Dl.ToolsReady = false;
             UpdateNote = "Updating…";
@@ -358,8 +403,9 @@ namespace Pour
         void Exit()
         {
             Dl.KillAll();
-            tray.Visible = false;
-            msg.Dispose();
+            OsuEngine.KillSyncAndCleanup();
+            if (tray != null) tray.Visible = false;
+            msg?.Dispose();
             ExitThread();
         }
 

@@ -3,49 +3,250 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace Pour
 {
+    enum NavPage { Downloads, Osu, Settings }
+
+    // Custom-drawn dropdown popup (no native white ComboBox / ListBox)
+    sealed class DropdownPopup : Form
+    {
+        readonly List<string> items;
+        readonly int selectedIndex;
+        readonly float s;
+        readonly Font fBody, fIcon;
+        readonly Action<int> onPick;
+        readonly Action onClose;
+        int hover = -1;
+        float scrollPx, scrollGoal;
+        readonly Timer scrollAnim = new Timer { Interval = 15 };
+        const int MaxVisible = 8;
+
+        int S(float v) => (int)Math.Round(v * s);
+        int RowH => S(32);
+        int Pad => S(4);
+        int MaxScrollPx => Math.Max(0, (items.Count - MaxVisible) * RowH);
+
+        public DropdownPopup(List<string> items, int selectedIndex, int width, Point screenPos, float scale, Action<int> onPick, Action onClose)
+        {
+            this.items = items ?? new List<string>();
+            this.selectedIndex = selectedIndex;
+            this.s = scale;
+            this.onPick = onPick;
+            this.onClose = onClose;
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = Theme.MenuBack;
+            KeyPreview = true;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+
+            fBody = Theme.Ui(9.5f);
+            fIcon = new Font(Theme.IconFont, 9f);
+
+            int vis = Math.Max(1, Math.Min(MaxVisible, this.items.Count));
+            int h = vis * RowH + Pad * 2;
+            var wa = Screen.FromPoint(screenPos).WorkingArea;
+            int x = Math.Max(wa.Left + S(4), Math.Min(screenPos.X, wa.Right - width - S(4)));
+            int y = screenPos.Y + h <= wa.Bottom - S(4) ? screenPos.Y : Math.Max(wa.Top + S(4), screenPos.Y - h - S(36));
+            Bounds = new Rectangle(x, y, width, h);
+
+            if (selectedIndex >= MaxVisible)
+                scrollPx = scrollGoal = Math.Min(MaxScrollPx, (selectedIndex - MaxVisible + 1) * RowH);
+
+            scrollAnim.Tick += (o, e) => StepScroll();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ClassStyle |= 0x20000;
+                cp.ExStyle |= 0x80;
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyWindowChrome(Handle);
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            CloseSafe();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) { e.Handled = true; CloseSafe(); }
+            base.OnKeyDown(e);
+        }
+
+        void CloseSafe()
+        {
+            scrollAnim.Stop();
+            try { if (!IsDisposed) Close(); } catch { }
+            onClose?.Invoke();
+        }
+
+        void StepScroll()
+        {
+            float d = scrollGoal - scrollPx;
+            if (Math.Abs(d) < 0.6f) { scrollPx = scrollGoal; scrollAnim.Stop(); }
+            else scrollPx += d * 0.35f;
+            Invalidate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (MaxScrollPx <= 0) return;
+            scrollGoal = Math.Max(0, Math.Min(MaxScrollPx, scrollGoal - e.Delta * RowH / 120f));
+            if (!scrollAnim.Enabled) scrollAnim.Start();
+        }
+
+        int HitIndex(Point p)
+        {
+            int y = p.Y - Pad + (int)Math.Round(scrollPx);
+            if (p.X < Pad || p.X >= Width - Pad || p.Y < Pad || p.Y >= Height - Pad) return -1;
+            int idx = y / RowH;
+            return idx >= 0 && idx < items.Count ? idx : -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = HitIndex(e.Location);
+            if (h != hover) { hover = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != -1) { hover = -1; Invalidate(); }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+            int h = HitIndex(e.Location);
+            if (h >= 0) { var cb = onPick; CloseSafe(); cb?.Invoke(h); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Theme.MenuBack);
+            Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Theme.Border, S(8), Math.Max(1, s));
+
+            int off = (int)Math.Round(scrollPx);
+            var clip = new Rectangle(Pad, Pad, Width - Pad * 2, Height - Pad * 2);
+            var st = g.Save();
+            g.SetClip(clip);
+            for (int i = Math.Max(0, off / RowH); i < items.Count; i++)
+            {
+                int y = Pad + i * RowH - off;
+                if (y > clip.Bottom) break;
+                var r = new Rectangle(Pad, y, Width - Pad * 2 - (MaxScrollPx > 0 ? S(6) : 0), RowH);
+                if (i == hover) Theme.Fill(g, r, Theme.MenuHi, S(6));
+                bool sel = i == selectedIndex;
+                if (sel)
+                    TextRenderer.DrawText(g, "\uE73E", fIcon, new Rectangle(r.X + S(6), r.Y, S(18), r.Height), Theme.AccentText,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, items[i], fBody, new Rectangle(r.X + S(26), r.Y, r.Width - S(32), r.Height),
+                    sel ? Theme.Text : Theme.Sub,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+            g.Restore(st);
+            if (MaxScrollPx > 0)
+            {
+                int thTrack = Height - Pad * 2;
+                int th = Math.Max(S(20), thTrack * MaxVisible / items.Count);
+                int ty = Pad + (int)((long)(thTrack - th) * off / Math.Max(1, MaxScrollPx));
+                Theme.Fill(g, new Rectangle(Width - S(6), ty, S(3), th), Theme.Track, S(2));
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { scrollAnim.Dispose(); fBody.Dispose(); fIcon.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+
     class PourPanel : Form
     {
         class Hit { public Rectangle R; public string Key; public Action Click; public Action<Point> Right; }
 
         // Segoe Fluent Icons
-        const string GSettings = "", GFolder = "", GPaste = "", GCheck = "", GCancel = "",
-            GPlay = "", GRetry = "", GBack = "", GDownload = "";
+        const string GSettings = "\uE713", GFolder = "\uE8B7", GPaste = "\uE77F", GCheck = "\uE73E", GCancel = "\uE711",
+            GPlay = "\uE768", GRetry = "\uE72C", GDownload = "\uE896", GGame = "\uE7FC", GCopy = "\uE8C8", GChevron = "\uE70D";
 
         readonly App app;
         readonly float s;
         readonly TextBox url, clipFrom, clipTo;
         bool clipError;
-        readonly Font fTitle, fBody, fBold, fSmall, fLabel, fIcon, fIconSmall;
+        readonly Font fTitle, fBody, fBold, fSmall, fLabel, fIcon, fIconSmall, fNav, fLogo;
         readonly List<Hit> hits = new List<Hit>();
         readonly Timer anim;
         string hover, pressed;
-        // smooth scrolling in pixels: the wheel moves scrollGoal, scrollAnim eases scrollPx toward it (~60 fps)
+        NavPage activePage = NavPage.Downloads;
+
+        // smooth scrolling in pixels (Downloads list & Settings page)
         float scrollPx, scrollGoal;
+        float scrollSetPx, scrollSetGoal;
+        int settingsContentH;
         readonly Timer scrollAnim = new Timer { Interval = 15 };
-        bool urlError;
-        bool settingsOpen, startWithWindows;
+        bool urlError, startWithWindows;
         public bool SuppressHide;
         public DateTime LastHidden = DateTime.MinValue;
 
+        // osu! Mode runtime UI state (no FileSystemWatcher, on-demand scan only)
+        OsuReplay loadedReplay;
+        string osuReplayError;
+        string osuStatus = "";
+        double osuProgress = -1;
+        bool osuIsError;
+        string osuOutputPath;
+        DateTime osuCopiedUntil = DateTime.MinValue;
+        CancellationTokenSource osuCts;
+        bool osuScannedOnce;
+        List<string> cachedSkins = new List<string> { "Default" };
+
         const int MaxRows = 5;
         int S(float v) => (int)Math.Round(v * s);
-        int W => S(412);
+        int NavW => S(152);
+        int ContentW => S(448);
+        int W => NavW + ContentW;
         int Pad => S(16);
+        int CX => NavW + Pad;
+        int CW => ContentW - Pad * 2;
         int ListTop => S(242);
         int RowH => S(62);
         int FooterH => S(36);
-        int SettingsH => S(578);
+        int PanelFixedH => S(608);
         int VisibleRows => Math.Max(1, Math.Min(MaxRows, app.Dl.Jobs.Count));
         int ListH => app.Dl.Jobs.Count == 0 ? S(92) : VisibleRows * RowH;
 
-        Rectangle UrlField => new Rectangle(Pad, S(58), W - Pad * 2, S(42));
-        Rectangle PourButton => new Rectangle(Pad, S(154), (W - Pad * 2 - S(8)) / 2, S(40));
-        Rectangle OpenButton { get { var p = PourButton; return new Rectangle(p.Right + S(8), p.Y, W - Pad - p.Right - S(8), p.Height); } }
+        Rectangle UrlField => new Rectangle(CX, S(54), CW, S(42));
+        Rectangle PourButton => new Rectangle(CX, S(150), (CW - S(8)) / 2, S(40));
+        Rectangle OpenButton { get { var p = PourButton; return new Rectangle(p.Right + S(8), p.Y, CW - p.Width - S(8), p.Height); } }
 
         public PourPanel(App a)
         {
@@ -69,6 +270,8 @@ namespace Pour
             fBold = Theme.UiBold(10f);
             fSmall = Theme.Ui(8.75f);
             fLabel = Theme.UiBold(8.25f);
+            fNav = Theme.Ui(10f);
+            fLogo = Theme.UiBold(12f);
             fIcon = new Font(Theme.IconFont, 11f);
             fIconSmall = new Font(Theme.IconFont, 9.5f);
 
@@ -87,17 +290,59 @@ namespace Pour
             clipFrom = ClipBox(app.S.GifFrom, t => app.S.GifFrom = t);
             clipTo = ClipBox(app.S.GifTo, t => app.S.GifTo = t);
 
-            DragEnter += (o, e) => { e.Effect = e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text) ? DragDropEffects.Copy : DragDropEffects.None; };
+            DragEnter += (o, e) =>
+            {
+                try
+                {
+                    if (app.S.OsuMode && e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                        if (files != null && files.Any(f => f.EndsWith(".osr", StringComparison.OrdinalIgnoreCase)))
+                        { e.Effect = DragDropEffects.Copy; return; }
+                    }
+                    e.Effect = e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text)
+                        ? DragDropEffects.Copy : DragDropEffects.None;
+                }
+                catch { e.Effect = DragDropEffects.None; }
+            };
             DragDrop += (o, e) =>
             {
-                string t = (e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text)) as string;
-                foreach (var u in Fmt.AnyUrls(t)) app.Dl.Add(u);
+                try
+                {
+                    if (app.S.OsuMode && e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                        string osr = files?.FirstOrDefault(f => f.EndsWith(".osr", StringComparison.OrdinalIgnoreCase) && File.Exists(f));
+                        if (osr != null)
+                        {
+                            SwitchPage(NavPage.Osu);
+                            LoadReplayFile(osr, null);
+                            return;
+                        }
+                    }
+                    string t = (e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text)) as string;
+                    foreach (var u in Fmt.AnyUrls(t)) app.Dl.Add(u);
+                }
+                catch (Exception ex) { Log.Crash(ex); }
             };
 
-            scrollAnim.Tick += (o, e) => ScrollStep();
+            scrollAnim.Tick += (o, e) => { try { ScrollStep(); } catch (Exception ex) { Log.Crash(ex); } };
 
             anim = new Timer { Interval = 50 };
-            anim.Tick += (o, e) => { if (Visible && !settingsOpen && app.Dl.Jobs.Any(j => j.State == JobState.Running && (j.Progress < 0 || j.Phase == "Finishing"))) Invalidate(); };
+            anim.Tick += (o, e) =>
+            {
+                try
+                {
+                    if (!Visible) return;
+                    if (activePage == NavPage.Downloads && app.Dl.Jobs.Any(j => j.State == JobState.Running && (j.Progress < 0 || j.Phase == "Finishing")))
+                        Invalidate();
+                    else if (activePage == NavPage.Osu && OsuEngine.IsBusy && osuProgress < 0)
+                        Invalidate();
+                    else if (activePage == NavPage.Osu && osuCopiedUntil > DateTime.MinValue && DateTime.Now >= osuCopiedUntil)
+                    { osuCopiedUntil = DateTime.MinValue; Invalidate(); }
+                }
+                catch (Exception ex) { Log.Crash(ex); }
+            };
             anim.Start();
 
             Relayout();
@@ -121,20 +366,21 @@ namespace Pour
 
         Rectangle ClipField(int i)
         {
-            int x = Pad + S(158), w = (W - Pad - x - S(6)) / 2;
-            return new Rectangle(x + i * (w + S(6)), S(108), w, S(38));
+            int x = CX + S(158), w = (CW - S(158) - S(6)) / 2;
+            return new Rectangle(x + i * (w + S(6)), S(104), w, S(38));
         }
 
-        void SyncClip()
+        void SyncInputs()
         {
-            bool show = !settingsOpen && app.S.Gif;
-            clipFrom.Visible = clipTo.Visible = show;
-            if (!show) return;
+            bool dl = activePage == NavPage.Downloads;
+            url.Visible = dl;
+            bool showClip = dl && app.S.Gif;
+            clipFrom.Visible = clipTo.Visible = showClip;
+            if (!showClip) return;
             for (int i = 0; i < 2; i++)
             {
                 var f = ClipField(i);
                 var box = i == 0 ? clipFrom : clipTo;
-                // Lexend sits low in its line, so the box moves up a little to match the label beside it
                 box.SetBounds(f.X + S(42), f.Y + (f.Height - box.PreferredHeight) / 2 - S(2), f.Width - S(42) - S(8), box.PreferredHeight);
             }
         }
@@ -144,8 +390,8 @@ namespace Pour
             get
             {
                 var cp = base.CreateParams;
-                cp.ClassStyle |= 0x20000;   // CS_DROPSHADOW
-                cp.ExStyle |= 0x80;         // WS_EX_TOOLWINDOW
+                cp.ClassStyle |= 0x20000;
+                cp.ExStyle |= 0x80;
                 return cp;
             }
         }
@@ -153,37 +399,36 @@ namespace Pour
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try
-            {
-                int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);         // rounded corners (Win11)
-                int dark = 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);           // dark mode
-            }
-            catch { }
-            ApplyBorder();
+            Theme.ApplyWindowChrome(Handle);
         }
 
-        void ApplyBorder()
+        public void ApplyTheme(bool oled) => ApplyTheme(oled ? ThemeMode.Oled : ThemeMode.Dark);
+
+        public void ApplyTheme(ThemeMode mode)
+        {
+            app.S.ThemeMode = mode;
+            Theme.SetMode(mode);
+            ApplyAppearance();
+        }
+
+        public void ApplyAppearance()
         {
             try
             {
-                int border = Theme.ColorRef(Theme.Border);
-                Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);                       // border color
+                Icon = Theme.AppIcon;
+                BackColor = Theme.Bg;
+                url.BackColor = Theme.Field;
+                url.ForeColor = Theme.Text;
+                clipFrom.BackColor = clipTo.BackColor = Theme.Card;
+                clipFrom.ForeColor = clipTo.ForeColor = Theme.Text;
+                if (IsHandleCreated) Theme.ApplyWindowChrome(Handle);
+                if (!app.S.OsuMode && activePage == NavPage.Osu) activePage = NavPage.Settings;
+                Relayout();
+                Invalidate();
             }
-            catch { }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
-        // Dark <-> OLED, switched live from Settings
-        public void ApplyTheme(bool oled)
-        {
-            Theme.Oled = oled;
-            BackColor = Theme.Bg;
-            url.BackColor = Theme.Field;
-            clipFrom.BackColor = clipTo.BackColor = Theme.Card;
-            if (IsHandleCreated) ApplyBorder();
-            Invalidate();
-        }
-
-        // OLED only: a 1px outline so cards and fields show on black
         void Edge(Graphics g, Rectangle r, float rad)
         {
             if (Theme.Hairline != Color.Empty) Theme.Stroke(g, r, Theme.Hairline, rad, Math.Max(1, s));
@@ -191,15 +436,27 @@ namespace Pour
 
         public void Relayout()
         {
-            int h = settingsOpen ? SettingsH : ListTop + ListH + FooterH;
-            if (Width != W || Height != h)
+            int targetH;
+            if (activePage == NavPage.Downloads)
+                targetH = Math.Max(S(380), ListTop + ListH + FooterH);
+            else
+                targetH = PanelFixedH;
+
+            try
             {
-                if (Visible) SetBounds(Left, Bottom - h, W, h);     // grows upward, stays above the tray
-                else Size = new Size(W, h);
+                var wa = Screen.FromPoint(Visible ? Location : Cursor.Position).WorkingArea;
+                if (wa.Height > 200) targetH = Math.Min(targetH, wa.Height - S(24));
+            }
+            catch { }
+
+            if (Width != W || Height != targetH)
+            {
+                if (Visible) SetBounds(Left, Bottom - targetH, W, targetH);
+                else Size = new Size(W, targetH);
             }
             var uf = UrlField;
             url.SetBounds(uf.X + S(14), uf.Y + (uf.Height - url.PreferredHeight) / 2, uf.Width - S(14) - S(40), url.PreferredHeight);
-            SyncClip();
+            SyncInputs();
         }
 
         public void ShowNearTray()
@@ -208,7 +465,7 @@ namespace Pour
             var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
             Location = new Point(wa.Right - Width - S(12), wa.Bottom - Height - S(12));
             hover = pressed = null;
-            if (string.IsNullOrWhiteSpace(url.Text))
+            if (activePage == NavPage.Downloads && string.IsNullOrWhiteSpace(url.Text))
             {
                 var clip = Fmt.OnlyUrls(App.ReadClipboard());
                 clip = clip.Where(u => !app.Dl.HasActive(u) && !app.Dl.Jobs.Any(j => j.Url == u)).ToList();
@@ -217,50 +474,55 @@ namespace Pour
             Show();
             Activate();
             Native.SetForegroundWindow(Handle);
-            url.Focus();
-            url.SelectAll();
+            if (activePage == NavPage.Downloads) { url.Focus(); url.SelectAll(); }
             Invalidate();
         }
 
         public void SetUrl(string text)
         {
-            if (settingsOpen) ShowMain();
+            if (activePage != NavPage.Downloads) SwitchPage(NavPage.Downloads);
             url.Text = text;
             url.Focus();
             url.SelectAll();
         }
 
-        public void ShowSettings()
-        {
-            settingsOpen = true;
-            startWithWindows = Settings.StartWithWindows;
-            app.UpdateNote = "";
-            url.Visible = false;
-            hover = pressed = null;
-            Relayout();
-            Invalidate();
-        }
+        public void ShowSettings() => SwitchPage(NavPage.Settings);
+        public void ShowMain() => SwitchPage(NavPage.Downloads);
 
-        void ShowMain()
+        void SwitchPage(NavPage next)
         {
-            settingsOpen = false;
-            url.Visible = true;
+            if (next == NavPage.Osu && !app.S.OsuMode) next = NavPage.Downloads;
+            activePage = next;
+            if (next == NavPage.Settings)
+            {
+                startWithWindows = Settings.StartWithWindows;
+                app.UpdateNote = "";
+            }
+            else if (next == NavPage.Osu && !osuScannedOnce)
+            {
+                ScanLatestReplay();
+            }
             hover = pressed = null;
             Relayout();
-            if (Visible) url.Focus();
+            if (Visible && next == NavPage.Downloads) url.Focus();
             Invalidate();
         }
 
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            if (!Visible && settingsOpen) { settingsOpen = false; url.Visible = true; SyncClip(); }
+            if (!Visible && activePage == NavPage.Settings) { activePage = NavPage.Downloads; SyncInputs(); }
         }
 
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (!SuppressHide) { Hide(); LastHidden = DateTime.Now; }
+            // Keep open on osu! tab so Explorer drag-and-drop and render monitoring work cleanly
+            if (!SuppressHide && activePage != NavPage.Osu && !OsuEngine.IsBusy)
+            {
+                Hide();
+                LastHidden = DateTime.Now;
+            }
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -268,7 +530,8 @@ namespace Pour
             if (e.KeyCode == Keys.Escape)
             {
                 e.Handled = e.SuppressKeyPress = true;
-                if (settingsOpen) ShowMain(); else Hide();
+                if (activePage == NavPage.Settings) SwitchPage(NavPage.Downloads);
+                else { Hide(); LastHidden = DateTime.Now; }
             }
             base.OnKeyDown(e);
         }
@@ -291,6 +554,213 @@ namespace Pour
             if (urls.Count > 0) SetUrl(string.Join(" ", urls));
         }
 
+        // ------------------------------------------------------------ osu! actions
+        OsuSource ActiveOsuSource() => OsuPaths.ParseSource(app.S.OsuSource, OsuPaths.DefaultSource(app.S.OsuStableDir, app.S.OsuLazerDir));
+
+        void ScanLatestReplay()
+        {
+            osuScannedOnce = true;
+            osuReplayError = null;
+            try
+            {
+                string stableRoot = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
+                string lazerRoot = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
+                cachedSkins = OsuPaths.ListSkins(stableRoot);
+                var src = ActiveOsuSource();
+                string newest = OsuPaths.FindNewestReplay(src, stableRoot, lazerRoot, out var from);
+                if (newest == null)
+                {
+                    loadedReplay = null;
+                    Invalidate();
+                    return;
+                }
+                LoadReplayFile(newest, from);
+            }
+            catch (Exception ex)
+            {
+                Log.Crash(ex);
+                loadedReplay = null;
+                osuReplayError = "Scan failed: " + ex.Message;
+                Invalidate();
+            }
+        }
+
+        void LoadReplayFile(string path, OsuSource? sourceHint)
+        {
+            if (OsuReplay.TryParse(path, out var rep, out var err))
+            {
+                rep.SourceHint = sourceHint;
+                loadedReplay = rep;
+                osuReplayError = null;
+                osuOutputPath = null;
+                osuIsError = false;
+                osuStatus = "";
+            }
+            else
+            {
+                loadedReplay = null;
+                osuReplayError = err;
+            }
+            Invalidate();
+        }
+
+        void BrowseReplay()
+        {
+            try
+            {
+                string stable = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
+                string lazer = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
+                string init = Directory.Exists(OsuPaths.StableReplaysDir(stable) ?? "") ? OsuPaths.StableReplaysDir(stable)
+                    : Directory.Exists(OsuPaths.LazerExportsDir(lazer) ?? "") ? OsuPaths.LazerExportsDir(lazer)
+                    : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                using (var d = new OpenFileDialog { Title = "Pick an osu! replay (.osr)", Filter = "osu! replay (*.osr)|*.osr", InitialDirectory = init, CheckFileExists = true })
+                {
+                    SuppressHide = true;
+                    var res = d.ShowDialog(this);
+                    SuppressHide = false;
+                    Activate();
+                    if (res == DialogResult.OK) LoadReplayFile(d.FileName, null);
+                }
+            }
+            catch (Exception ex) { Log.Crash(ex); SuppressHide = false; }
+        }
+
+        void PickOsuFolderOverride()
+        {
+            try
+            {
+                var src = ActiveOsuSource();
+                bool pickLazer = src == OsuSource.Lazer;
+                string current = pickLazer
+                    ? (OsuPaths.DetectLazerRoot(app.S.OsuLazerDir) ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))
+                    : (OsuPaths.DetectStableRoot(app.S.OsuStableDir) ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                using (var d = new FolderBrowserDialog
+                {
+                    Description = pickLazer ? "Pick your osu!lazer data folder (contains exports / files)" : "Pick your osu! folder (contains Replays, Songs, Skins)",
+                    SelectedPath = current,
+                    ShowNewFolderButton = false
+                })
+                {
+                    SuppressHide = true;
+                    var res = d.ShowDialog(this);
+                    SuppressHide = false;
+                    Activate();
+                    if (res == DialogResult.OK)
+                    {
+                        if (pickLazer) app.S.OsuLazerDir = d.SelectedPath;
+                        else app.S.OsuStableDir = d.SelectedPath;
+                        app.S.Save();
+                        ScanLatestReplay();
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Crash(ex); SuppressHide = false; }
+        }
+
+        void ShowSourceDropdown(Rectangle anchor)
+        {
+            var opts = new List<string> { "Stable", "Lazer", "Both" };
+            var cur = ActiveOsuSource();
+            int sel = cur == OsuSource.Lazer ? 1 : cur == OsuSource.Both ? 2 : 0;
+            SuppressHide = true;
+            var pop = new DropdownPopup(opts, sel, Math.Max(anchor.Width, S(116)), PointToScreen(new Point(anchor.X, anchor.Bottom + S(4))), s,
+                idx =>
+                {
+                    var next = idx == 1 ? OsuSource.Lazer : idx == 2 ? OsuSource.Both : OsuSource.Stable;
+                    app.S.OsuSource = OsuPaths.SourceKey(next);
+                    app.S.Save();
+                    ScanLatestReplay();
+                },
+                () => { SuppressHide = false; if (Visible) Activate(); });
+            pop.Show(this);
+        }
+
+        async void SetupDanserOnly()
+        {
+            if (OsuEngine.IsBusy) return;
+            osuCts?.Dispose();
+            osuCts = new CancellationTokenSource();
+            osuIsError = false;
+            osuOutputPath = null;
+            osuStatus = "Preparing danser-go…";
+            osuProgress = -1;
+            Invalidate();
+            try
+            {
+                await OsuEngine.EnsureDanserAsync((msg, p) =>
+                {
+                    if (IsDisposed) return;
+                    BeginInvoke((Action)(() => { osuStatus = msg; osuProgress = p; app.OsuProgress = p; Invalidate(); }));
+                }, osuCts.Token);
+                osuStatus = "danser-go is ready";
+                osuProgress = 1;
+            }
+            catch (OperationCanceledException) { osuStatus = "Setup canceled"; }
+            catch (Exception ex) { Log.Crash(ex); osuIsError = true; osuStatus = ex.Message; }
+            finally { app.OsuProgress = -1; app.UpdateTray(true); Invalidate(); }
+        }
+
+        async void StartOsuRender()
+        {
+            if (OsuEngine.IsBusy || loadedReplay == null || !loadedReplay.IsStandard) return;
+            osuCts?.Dispose();
+            osuCts = new CancellationTokenSource();
+            osuIsError = false;
+            osuOutputPath = null;
+            osuStatus = "Starting render…";
+            osuProgress = -1;
+            app.OsuProgress = -1;
+            app.UpdateTray(true);
+            Invalidate();
+            try
+            {
+                string outFile = await OsuEngine.RenderAsync(loadedReplay, app.S, (msg, p) =>
+                {
+                    if (IsDisposed) return;
+                    BeginInvoke((Action)(() =>
+                    {
+                        osuStatus = msg;
+                        osuProgress = p;
+                        app.OsuProgress = p;
+                        app.UpdateTray();
+                        Invalidate();
+                    }));
+                }, osuCts);
+
+                osuOutputPath = outFile;
+                osuStatus = "Saved " + Path.GetFileName(outFile);
+                osuProgress = 1;
+                app.OsuProgress = -1;
+                app.NotifyOsuDone(true, Path.GetFileName(outFile), outFile);
+            }
+            catch (OperationCanceledException)
+            {
+                osuStatus = "Render canceled";
+                osuIsError = false;
+                osuProgress = -1;
+                app.OsuProgress = -1;
+                app.UpdateTray(true);
+            }
+            catch (Exception ex)
+            {
+                Log.Crash(ex);
+                osuIsError = true;
+                osuStatus = ex.Message;
+                osuProgress = -1;
+                app.OsuProgress = -1;
+                app.NotifyOsuDone(false, loadedReplay.DisplayMap, ex.Message);
+            }
+            Invalidate();
+        }
+
+        void CancelOsuWork()
+        {
+            try { osuCts?.Cancel(); } catch { }
+            OsuEngine.CancelAndCleanup();
+            osuStatus = "Canceling…";
+            Invalidate();
+        }
+
         // ------------------------------------------------------------ painting helpers
         void AddHit(Rectangle r, string key, Action click, Action<Point> right = null) => hits.Add(new Hit { R = r, Key = key, Click = click, Right = right });
 
@@ -300,13 +770,12 @@ namespace Pour
             return null;
         }
 
-        const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+        const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
         const TextFormatFlags LPath = (L & ~TextFormatFlags.EndEllipsis) | TextFormatFlags.PathEllipsis;
-        const TextFormatFlags R = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-        const TextFormatFlags C = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        const TextFormatFlags R = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
+        const TextFormatFlags C = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
         const TextFormatFlags Measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-        // Arabic or Hebrew titles read right to left, so their ellipsis lands on the correct side
         static TextFormatFlags Direction(string t)
         {
             foreach (char c in t)
@@ -324,11 +793,11 @@ namespace Pour
             AddHit(r, key, click);
         }
 
-        void Button(Graphics g, Rectangle r, string text, string glyph, string key, Action click, bool primary)
+        void Button(Graphics g, Rectangle r, string text, string glyph, string key, Action click, bool primary, bool enabled = true)
         {
-            bool hot = hover == key, down = hot && pressed == key;
-            Color bg = primary ? (down ? Theme.Accent : hot ? Theme.AccentHover : Theme.Accent) : (down ? Theme.Selected : hot ? Theme.CardHover : Theme.Card);
-            Color fg = primary ? Theme.AccentText : Theme.Text;
+            bool hot = enabled && hover == key, down = hot && pressed == key;
+            Color bg = !enabled ? Theme.CardSoft : primary ? (down ? Theme.Accent : hot ? Theme.AccentHover : Theme.Accent) : (down ? Theme.Selected : hot ? Theme.CardHover : Theme.Card);
+            Color fg = !enabled ? Theme.Dim : primary ? Theme.OnAccent : Theme.Text;
             Theme.Fill(g, r, bg, S(9));
             if (!primary) Edge(g, r, S(9));
             int tw = TextRenderer.MeasureText(g, text, fBold, Size.Empty, Measure).Width;
@@ -336,7 +805,7 @@ namespace Pour
             int x = r.X + (r.Width - tw - iw) / 2;
             if (glyph != null) TextRenderer.DrawText(g, glyph, fIconSmall, new Rectangle(x, r.Y, S(16), r.Height), fg, C);
             TextRenderer.DrawText(g, text, fBold, new Rectangle(x + iw, r.Y, tw + S(2), r.Height), fg, L);
-            AddHit(r, key, click);
+            if (enabled) AddHit(r, key, click);
         }
 
         void Segmented(Graphics g, Rectangle r, string[] labels, int selected, string key, Action<int> pick)
@@ -364,29 +833,95 @@ namespace Pour
             else Theme.Stroke(g, pill, hot ? Theme.Text : Theme.Sub, pill.Height / 2f, Math.Max(1, s));
             float d = on ? S(14) : S(11);
             float kx = on ? pill.Right - S(3) - d : pill.X + S(4);
-            using (var b = new SolidBrush(on ? Theme.AccentText : hot ? Theme.Text : Theme.Sub))
+            using (var b = new SolidBrush(on ? Theme.OnAccent : hot ? Theme.Text : Theme.Sub))
                 g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2f, d, d);
+        }
+
+        void DropdownChip(Graphics g, Rectangle r, string label, string key, Action<Rectangle> open)
+        {
+            bool hot = hover == key;
+            Theme.Fill(g, r, hot ? Theme.CardHover : Theme.Card, S(8));
+            Edge(g, r, S(8));
+            TextRenderer.DrawText(g, label, fSmall, new Rectangle(r.X + S(10), r.Y, r.Width - S(28), r.Height), Theme.Text, L);
+            TextRenderer.DrawText(g, GChevron, fIconSmall, new Rectangle(r.Right - S(22), r.Y, S(18), r.Height), Theme.Sub, C);
+            AddHit(r, key, () => open(r));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            g.Clear(Theme.Bg);
-            hits.Clear();
-            if (settingsOpen) PaintSettings(g); else PaintMain(g);
+            try
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                g.Clear(Theme.Bg);
+                hits.Clear();
+
+                PaintNav(g);
+
+                if (activePage == NavPage.Downloads) PaintDownloads(g);
+                else if (activePage == NavPage.Osu) PaintOsu(g);
+                else PaintSettings(g);
+            }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
-        // ------------------------------------------------------------ main page
-        void PaintMain(Graphics g)
+        // ------------------------------------------------------------ left navigation (Minibar style)
+        void PaintNav(Graphics g)
         {
-            // header
-            Theme.DrawLogo(g, new RectangleF(Pad, S(14), S(28), S(28)));
-            TextRenderer.DrawText(g, "Pour", fTitle, new Rectangle(Pad + S(38), S(12), S(120), S(32)), Theme.Text, L);
-            IconButton(g, GSettings, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "settings", ShowSettings);
+            using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, Height);
+            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, NavW - 1, 0, NavW - 1, Height);
+
+            Theme.DrawLogo(g, new RectangleF(S(14), S(16), S(28), S(28)));
+            TextRenderer.DrawText(g, "Pour", fLogo, new Rectangle(S(48), S(14), NavW - S(54), S(32)), Theme.Text, L);
+
+            var navItems = new List<Tuple<NavPage, string, string>>
+            {
+                Tuple.Create(NavPage.Downloads, "Downloads", GDownload)
+            };
+            if (app.S.OsuMode) navItems.Add(Tuple.Create(NavPage.Osu, "osu!", GGame));
+            navItems.Add(Tuple.Create(NavPage.Settings, "Settings", GSettings));
+
+            for (int i = 0; i < navItems.Count; i++)
+            {
+                var item = navItems[i];
+                var r = new Rectangle(S(10), S(62) + i * S(40), NavW - S(20), S(36));
+                bool active = activePage == item.Item1;
+                string key = "nav:" + item.Item1;
+                if (active)
+                {
+                    Theme.Fill(g, r, Theme.Card, S(7));
+                    Edge(g, r, S(7));
+                    Theme.Fill(g, new Rectangle(r.X, r.Y + S(8), S(3), r.Height - S(16)), Theme.Accent, S(1.5f));
+                }
+                else if (hover == key)
+                {
+                    Theme.Fill(g, r, Theme.CardHover, S(7));
+                }
+                Color nc = active ? Theme.Text : Theme.Sub;
+                TextRenderer.DrawText(g, item.Item3, fIconSmall, new Rectangle(r.X + S(10), r.Y, S(20), r.Height), nc, C);
+                TextRenderer.DrawText(g, item.Item2, fNav, new Rectangle(r.X + S(36), r.Y, r.Width - S(40), r.Height), nc, L);
+                var target = item.Item1;
+                AddHit(r, key, () => SwitchPage(target));
+            }
+
+            // bottom: Open folder + version
+            var fr = new Rectangle(S(10), Height - S(62), NavW - S(20), S(28));
+            if (hover == "navfolder") Theme.Fill(g, fr, Theme.CardHover, S(6));
+            TextRenderer.DrawText(g, GFolder, fIconSmall, new Rectangle(fr.X + S(10), fr.Y, S(18), fr.Height), Theme.Sub, C);
+            TextRenderer.DrawText(g, "Open folder", fSmall, new Rectangle(fr.X + S(32), fr.Y, fr.Width - S(36), fr.Height), hover == "navfolder" ? Theme.Text : Theme.Sub, L);
+            AddHit(fr, "navfolder", app.OpenFolder);
+
+            TextRenderer.DrawText(g, "Pour " + Application.ProductVersion, fSmall, new Rectangle(S(14), Height - S(30), NavW - S(20), S(20)), Theme.Dim, L);
+        }
+
+        // ------------------------------------------------------------ Downloads page
+        void PaintDownloads(Graphics g)
+        {
+            TextRenderer.DrawText(g, "Downloads", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
             IconButton(g, GFolder, new Rectangle(W - Pad - S(68), S(12), S(32), S(32)), "folder", app.OpenFolder);
+            IconButton(g, GCancel, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "hide", () => { Hide(); LastHidden = DateTime.Now; }, fIconSmall);
 
             // link field
             var uf = UrlField;
@@ -398,12 +933,12 @@ namespace Pour
 
             // format + quality
             var st = app.S;
-            Segmented(g, new Rectangle(Pad, S(108), S(150), S(38)), new[] { "MP4", "MP3", "GIF" }, st.Gif ? 2 : st.Mp3 ? 1 : 0, "fmt", i =>
+            Segmented(g, new Rectangle(CX, S(104), S(150), S(38)), new[] { "MP4", "MP3", "GIF" }, st.Gif ? 2 : st.Mp3 ? 1 : 0, "fmt", i =>
             {
                 st.Mp3 = i == 1; st.Gif = i == 2; clipError = false;
-                st.Save(); SyncClip(); Invalidate();
+                st.Save(); SyncInputs(); Invalidate();
             });
-            var qr = new Rectangle(Pad + S(158), S(108), W - Pad * 2 - S(158), S(38));
+            var qr = new Rectangle(CX + S(158), S(104), CW - S(158), S(38));
             if (st.Gif)
             {
                 for (int i = 0; i < 2; i++)
@@ -428,15 +963,15 @@ namespace Pour
                 Segmented(g, qr, new[] { "Best", "2K", "1080p", "720p" }, Array.IndexOf(qv, st.Quality), "q", i => { st.Quality = qv[i]; st.Save(); Invalidate(); });
             }
 
-            // the two pour buttons
+            // buttons
             Button(g, PourButton, "Pour", GDownload, "pour", () => Submit(false), true);
             Button(g, OpenButton, "Pour & open", GPlay, "pouropen", () => Submit(true), false);
 
             // playlist switch + clear
-            var tr = new Rectangle(Pad, S(202), S(170), S(28));
+            var tr = new Rectangle(CX, S(198), S(170), S(28));
             bool plHot = hover == "pl" && !st.Gif, plOn = st.Playlist && !st.Gif;
-            Switch(g, new Rectangle(Pad, tr.Y + (tr.Height - S(20)) / 2, S(36), S(20)), plOn, plHot);
-            TextRenderer.DrawText(g, "Whole playlist", fBody, new Rectangle(Pad + S(46), tr.Y, S(124), tr.Height), st.Gif ? Theme.Dim : plHot || plOn ? Theme.Text : Theme.Sub, L);
+            Switch(g, new Rectangle(CX, tr.Y + (tr.Height - S(20)) / 2, S(36), S(20)), plOn, plHot);
+            TextRenderer.DrawText(g, "Whole playlist", fBody, new Rectangle(CX + S(46), tr.Y, S(124), tr.Height), st.Gif ? Theme.Dim : plHot || plOn ? Theme.Text : Theme.Sub, L);
             if (!st.Gif) AddHit(tr, "pl", () => { st.Playlist = !st.Playlist; st.Save(); Invalidate(); });
 
             if (app.Dl.Jobs.Any(j => !j.Active))
@@ -446,13 +981,13 @@ namespace Pour
                 AddHit(cr, "clear", () => { app.Dl.ClearFinished(); ScrollTo(0); });
             }
 
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, Pad, S(237), W - Pad, S(237));
+            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, CX, S(234), W - Pad, S(234));
 
             // list
             var jobs = app.Dl.Jobs;
             if (jobs.Count == 0)
             {
-                var er = new Rectangle(Pad, ListTop, W - Pad * 2, ListH);
+                var er = new Rectangle(CX, ListTop, CW, ListH);
                 TextRenderer.DrawText(g, "Nothing pouring yet", fBold, new Rectangle(er.X, er.Y + S(20), er.Width, S(24)), Theme.Sub, C);
                 TextRenderer.DrawText(g, "Copy a link, drop one here, or press Ctrl+Alt+D", fSmall, new Rectangle(er.X, er.Y + S(46), er.Width, S(20)), Theme.Dim, C);
             }
@@ -462,17 +997,16 @@ namespace Pour
                 scrollPx = Math.Max(0, Math.Min(scrollPx, maxPx));
                 scrollGoal = Math.Max(0, Math.Min(scrollGoal, maxPx));
                 int off = (int)Math.Round(scrollPx);
-                var listRect = new Rectangle(0, ListTop, W, ListH);
+                var listRect = new Rectangle(NavW, ListTop, ContentW, ListH);
                 var state = g.Save();
                 g.SetClip(listRect);
                 for (int i = Math.Max(0, off / RowH); i < jobs.Count; i++)
                 {
                     int y = ListTop + i * RowH - off;
                     if (y > listRect.Bottom) break;
-                    var r = new Rectangle(Pad - S(6), y + S(2), W - Pad * 2 + S(12), RowH - S(4));
+                    var r = new Rectangle(CX - S(6), y + S(2), CW + S(12), RowH - S(4));
                     int before = hits.Count;
                     DrawRow(g, jobs[i], r);
-                    // a row half out of view only answers clicks on its visible part
                     for (int k = before; k < hits.Count; k++) hits[k].R = Rectangle.Intersect(hits[k].R, listRect);
                 }
                 g.Restore(state);
@@ -486,7 +1020,7 @@ namespace Pour
             }
 
             // footer
-            var fr = new Rectangle(Pad, Height - FooterH, W - Pad * 2, FooterH - S(6));
+            var fr = new Rectangle(CX, Height - FooterH, CW, FooterH - S(6));
             string status = app.Status;
             Color sc = app.StatusIsError ? Theme.Red : Theme.Dim;
             if (clipError) { status = "Use times like 1:20. A GIF can be up to " + Fmt.MaxGifSeconds + " seconds."; sc = Theme.Red; }
@@ -497,6 +1031,152 @@ namespace Pour
             }
             TextRenderer.DrawText(g, status, fSmall, fr, hover == "status" && app.StatusIsError ? Theme.Text : sc, LPath);
             if (app.StatusIsError) AddHit(fr, "status", app.RetrySetup);
+        }
+
+        // ------------------------------------------------------------ osu! page (Stage 1)
+        void PaintOsu(Graphics g)
+        {
+            TextRenderer.DrawText(g, "osu! Replay", fTitle, new Rectangle(CX, S(12), S(160), S(32)), Theme.Text, L);
+
+            IconButton(g, GCancel, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "hide", () => { Hide(); LastHidden = DateTime.Now; }, fIconSmall);
+            IconButton(g, GFolder, new Rectangle(W - Pad - S(66), S(12), S(32), S(32)), "osupath", PickOsuFolderOverride, fIconSmall);
+            IconButton(g, GRetry, new Rectangle(W - Pad - S(100), S(12), S(32), S(32)), "osurefresh", ScanLatestReplay, fIconSmall);
+
+            var srcRect = new Rectangle(W - Pad - S(202), S(14), S(96), S(28));
+            DropdownChip(g, srcRect, OsuPaths.SourceLabel(ActiveOsuSource()), "osusrc", ShowSourceDropdown);
+
+            // Replay preview card
+            int y = S(56);
+            var card = new Rectangle(CX, y, CW, S(106));
+            Theme.Fill(g, card, Theme.Card, S(10));
+            Edge(g, card, S(10));
+
+            if (loadedReplay == null)
+            {
+                string title = !string.IsNullOrEmpty(osuReplayError) ? osuReplayError : "No .osr replay found";
+                string sub = "Click Refresh, Browse, or drop an .osr file here";
+                TextRenderer.DrawText(g, title, fBold, new Rectangle(card.X + S(14), card.Y + S(24), card.Width - S(28), S(24)),
+                    !string.IsNullOrEmpty(osuReplayError) ? Theme.Red : Theme.Sub, C);
+                TextRenderer.DrawText(g, sub, fSmall, new Rectangle(card.X + S(14), card.Y + S(52), card.Width - S(28), S(20)), Theme.Dim, C);
+            }
+            else
+            {
+                string srcTag = loadedReplay.SourceHint.HasValue ? OsuPaths.SourceLabel(loadedReplay.SourceHint.Value) : "File";
+                int tagW = TextRenderer.MeasureText(g, srcTag, fSmall, Size.Empty, Measure).Width + S(16);
+                var tagR = new Rectangle(card.Right - S(14) - tagW, card.Y + S(12), tagW, S(22));
+                Theme.Fill(g, tagR, Theme.Field, S(6));
+                TextRenderer.DrawText(g, srcTag, fSmall, tagR, Theme.Sub, C);
+
+                TextRenderer.DrawText(g, loadedReplay.DisplayMap, fBold, new Rectangle(card.X + S(14), card.Y + S(11), card.Width - S(34) - tagW, S(24)), Theme.Text, L);
+
+                if (!loadedReplay.IsStandard)
+                {
+                    TextRenderer.DrawText(g, loadedReplay.PlayerName + "  ·  " + loadedReplay.ModeName, fBody,
+                        new Rectangle(card.X + S(14), card.Y + S(40), card.Width - S(28), S(22)), Theme.Sub, L);
+                    TextRenderer.DrawText(g, "Only osu! standard replays are supported.", fSmall,
+                        new Rectangle(card.X + S(14), card.Y + S(68), card.Width - S(28), S(22)), Theme.Red, L);
+                }
+                else
+                {
+                    string mods = loadedReplay.ModsText;
+                    int modW = TextRenderer.MeasureText(g, mods, fLabel, Size.Empty, Measure).Width + S(14);
+                    var modR = new Rectangle(card.X + S(14), card.Y + S(42), modW, S(22));
+                    Theme.Fill(g, modR, Theme.AccentSoft, S(6));
+                    TextRenderer.DrawText(g, mods, fLabel, modR, Theme.AccentText, C);
+
+                    string stats = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "{0}  ·  {1:0.00}%  ·  {2}x  ·  {3} miss",
+                        string.IsNullOrEmpty(loadedReplay.PlayerName) ? "Player" : loadedReplay.PlayerName,
+                        loadedReplay.Accuracy,
+                        loadedReplay.MaxCombo,
+                        loadedReplay.CountMiss);
+                    TextRenderer.DrawText(g, stats, fBody, new Rectangle(modR.Right + S(8), card.Y + S(41), card.Right - S(14) - modR.Right - S(8), S(24)), Theme.Text, L);
+
+                    string counts = loadedReplay.Count300 + " / " + loadedReplay.Count100 + " / " + loadedReplay.Count50 + " / " + loadedReplay.CountMiss;
+                    if (loadedReplay.TimestampUtc > DateTime.MinValue)
+                        counts += "  ·  " + loadedReplay.TimestampUtc.ToLocalTime().ToString("MMM d, HH:mm");
+                    if (!string.IsNullOrEmpty(loadedReplay.ShortHash))
+                        counts += "  ·  #" + loadedReplay.ShortHash;
+                    TextRenderer.DrawText(g, counts, fSmall, new Rectangle(card.X + S(14), card.Y + S(72), card.Width - S(28), S(20)), Theme.Sub, L);
+                }
+            }
+
+            // Action row: Render MP4 + Browse
+            y = card.Bottom + S(12);
+            bool canRender = !OsuEngine.IsBusy && loadedReplay != null && loadedReplay.IsStandard;
+            int browseW = S(112);
+            var renderBtn = new Rectangle(CX, y, CW - browseW - S(8), S(40));
+            var browseBtn = new Rectangle(renderBtn.Right + S(8), y, browseW, S(40));
+
+            if (OsuEngine.IsBusy)
+            {
+                Button(g, renderBtn, "Cancel render", GCancel, "osucancel", CancelOsuWork, false);
+                Button(g, browseBtn, "Browse…", GFolder, "osubrowse", BrowseReplay, false, false);
+            }
+            else
+            {
+                Button(g, renderBtn, "Render MP4", GPlay, "osurender", StartOsuRender, true, canRender);
+                Button(g, browseBtn, "Browse…", GFolder, "osubrowse", BrowseReplay, false, true);
+            }
+
+            // Progress / Setup / Output card
+            y = renderBtn.Bottom + S(12);
+            var progCard = new Rectangle(CX, y, CW, S(86));
+            Theme.Fill(g, progCard, Theme.Card, S(10));
+            Edge(g, progCard, S(10));
+
+            if (OsuEngine.IsBusy)
+            {
+                TextRenderer.DrawText(g, osuStatus, fBody, new Rectangle(progCard.X + S(14), progCard.Y + S(14), progCard.Width - S(28), S(22)), Theme.Text, L);
+                var br = new Rectangle(progCard.X + S(14), progCard.Y + S(48), progCard.Width - S(28), S(6));
+                Theme.Fill(g, br, Theme.Track, S(3));
+                if (osuProgress < 0)
+                {
+                    int seg = br.Width / 4;
+                    int pos = (int)(((Environment.TickCount & int.MaxValue) / 4) % (br.Width + seg)) - seg;
+                    var sr = Rectangle.Intersect(br, new Rectangle(br.X + pos, br.Y, seg, br.Height));
+                    Theme.Fill(g, sr, Theme.Accent, S(3));
+                }
+                else
+                {
+                    Theme.Fill(g, new RectangleF(br.X, br.Y, (float)(br.Width * Math.Max(0, Math.Min(1, osuProgress))), br.Height), Theme.Accent, S(3));
+                }
+            }
+            else if (!string.IsNullOrEmpty(osuOutputPath) && File.Exists(osuOutputPath))
+            {
+                bool copied = DateTime.Now < osuCopiedUntil;
+                TextRenderer.DrawText(g, copied ? "Copied video to clipboard" : "Saved " + Path.GetFileName(osuOutputPath),
+                    fBold, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), S(22)), Theme.Green, L);
+
+                int half = (progCard.Width - S(28) - S(8)) / 2;
+                Button(g, new Rectangle(progCard.X + S(14), progCard.Y + S(40), half, S(34)),
+                    copied ? "Copied!" : "Copy video", GCopy, "osucopy", () =>
+                    {
+                        if (app.CopyFileToClipboard(osuOutputPath)) { osuCopiedUntil = DateTime.Now.AddSeconds(2); Invalidate(); }
+                    }, true);
+                Button(g, new Rectangle(progCard.X + S(14) + half + S(8), progCard.Y + S(40), progCard.Width - S(28) - half - S(8), S(34)),
+                    "Open folder", GFolder, "osuopen", () => app.ShowFileInFolder(osuOutputPath), false);
+            }
+            else if (!OsuEngine.Ready)
+            {
+                TextRenderer.DrawText(g, string.IsNullOrEmpty(osuStatus) ? "danser-go is not installed yet" : osuStatus,
+                    fBody, new Rectangle(progCard.X + S(14), progCard.Y + S(14), progCard.Width - S(130), S(22)), osuIsError ? Theme.Red : Theme.Text, L);
+                TextRenderer.DrawText(g, "Downloads lazily on first render (~35 MB) into AppData.",
+                    fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(42), progCard.Width - S(130), S(22)), Theme.Dim, L);
+                SmallButton(g, new Rectangle(progCard.Right - S(110), progCard.Y + S(27), S(96), S(32)), "Set up", "osusetup", SetupDanserOnly);
+            }
+            else
+            {
+                string msg = !string.IsNullOrEmpty(osuStatus) ? osuStatus : "Ready to render to " + ShortFolder(app.S.Folder);
+                Color mc = osuIsError ? Theme.Red : Theme.Sub;
+                TextRenderer.DrawText(g, msg, fBody, new Rectangle(progCard.X + S(14), progCard.Y + S(16), progCard.Width - S(28), S(24)), mc, LPath);
+                TextRenderer.DrawText(g, "Reuses Pour's ffmpeg · GPU NVENC with automatic CPU fallback",
+                    fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(46), progCard.Width - S(28), S(20)), Theme.Dim, L);
+            }
+
+            // Footer hint
+            TextRenderer.DrawText(g, "Drop any .osr file onto this page to load it", fSmall,
+                new Rectangle(CX, Height - FooterH, CW, FooterH - S(6)), Theme.Dim, L);
         }
 
         static string ShortFolder(string f)
@@ -522,14 +1202,13 @@ namespace Pour
             {
                 case JobState.Running:
                     right = j.Phase == "Finishing" ? "Finishing" : j.Progress >= 0 ? (int)(j.Progress * 100) + "%" : "…";
-                    rc = Theme.Accent; bar = Theme.Accent; break;
+                    rc = Theme.AccentText; bar = Theme.Accent; break;
                 case JobState.Done: right = "Done"; rc = Theme.Green; bar = Theme.Green; break;
                 case JobState.Failed: right = "Failed"; rc = Theme.Red; bar = Theme.Red; break;
                 case JobState.Canceled: right = "Canceled"; rc = Theme.Dim; bar = Theme.Dim; break;
                 default: right = "Queued"; rc = Theme.Sub; bar = Theme.Track; break;
             }
 
-            // right side: status, or action buttons on hover
             int rightW;
             var top = new Rectangle(inner.X, r.Y + S(6), inner.Width, S(22));
             if (hov)
@@ -561,12 +1240,10 @@ namespace Pour
             string title = j.DisplayTitle;
             TextRenderer.DrawText(g, title, fBody, new Rectangle(top.X, top.Y, top.Width - rightW, top.Height), Theme.Text, L | Direction(title));
 
-            // bar
             var br = new Rectangle(inner.X, r.Y + S(32), inner.Width, Math.Max(3, S(4)));
             Theme.Fill(g, br, Theme.Track, br.Height / 2f);
             if (j.State == JobState.Running && (j.Progress < 0 || j.Phase == "Finishing"))
             {
-                // indeterminate shimmer (masked: TickCount goes negative after 24 days of uptime)
                 int seg = br.Width / 4;
                 int pos = (int)(((Environment.TickCount & int.MaxValue) / 4) % (br.Width + seg)) - seg;
                 var sr = Rectangle.Intersect(br, new Rectangle(br.X + pos, br.Y, seg, br.Height));
@@ -578,7 +1255,6 @@ namespace Pour
                 Theme.Fill(g, new RectangleF(br.X, br.Y, (float)(br.Width * p), br.Height), bar, br.Height / 2f);
             }
 
-            // sub line
             var parts = new List<string>();
             Color subc = Theme.Sub;
             switch (j.State)
@@ -599,23 +1275,23 @@ namespace Pour
                 case JobState.Done:
                     parts.Add(fmt);
                     if (j.FilesDone > 1) parts.Add(j.FilesDone + " files");
-                    else try { if (j.FilePath != null && System.IO.File.Exists(j.FilePath)) parts.Add(Fmt.Size(new System.IO.FileInfo(j.FilePath).Length)); } catch { }
+                    else try { if (j.FilePath != null && File.Exists(j.FilePath)) parts.Add(Fmt.Size(new FileInfo(j.FilePath).Length)); } catch { }
                     if (j.Playlist && !string.IsNullOrEmpty(j.Error)) parts.Add("some skipped");
                     parts.Add(j.OpensFolder ? "click for folder" : "click to open");
                     break;
-                case JobState.Failed: parts.Add(j.Error ?? "Something went wrong"); subc = Color.FromArgb(220, 140, 140); break;
+                case JobState.Failed: parts.Add(j.Error ?? "Something went wrong"); subc = Theme.Red; break;
                 case JobState.Canceled: parts.Add(fmt); parts.Add("canceled"); break;
             }
             TextRenderer.DrawText(g, string.Join("  ·  ", parts), fSmall, new Rectangle(inner.X, r.Y + S(39), inner.Width, S(17)), subc, L);
         }
 
-        // ------------------------------------------------------------ settings page
+        // ------------------------------------------------------------ Settings page
         void Section(Graphics g, string text, int y) =>
-            TextRenderer.DrawText(g, text, fLabel, new Rectangle(Pad + S(2), y, W - Pad * 2, S(18)), Theme.Dim, L);
+            TextRenderer.DrawText(g, text, fLabel, new Rectangle(CX + S(2), y, CW, S(18)), Theme.Dim, L);
 
         Rectangle Card(Graphics g, int y, int rows, int rowH)
         {
-            var c = new Rectangle(Pad, y, W - Pad * 2, rows * rowH);
+            var c = new Rectangle(CX, y, CW, rows * rowH);
             Theme.Fill(g, c, Theme.Card, S(10));
             Edge(g, c, S(10));
             using (var p = new Pen(Theme.Border, Math.Max(1, s)))
@@ -625,8 +1301,8 @@ namespace Pour
 
         void RowText(Graphics g, Rectangle r, string title, string sub, int rightSpace)
         {
-            TextRenderer.DrawText(g, title, fBody, new Rectangle(r.X + S(14), r.Y + S(5), r.Width - S(14) - rightSpace, S(20)), Theme.Text, L);
-            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(25), r.Width - S(14) - rightSpace, S(17)), Theme.Sub, LPath);
+            TextRenderer.DrawText(g, title, fBody, new Rectangle(r.X + S(14), r.Y + S(4), r.Width - S(14) - rightSpace, S(20)), Theme.Text, L);
+            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(14) - rightSpace, S(17)), Theme.Sub, LPath);
         }
 
         void ToggleRow(Graphics g, Rectangle r, string title, string sub, string key, bool on, Action flip)
@@ -642,63 +1318,105 @@ namespace Pour
         {
             bool hot = hover == key;
             Theme.Fill(g, r, hot ? Theme.Selected : Theme.Field, S(7));
+            Edge(g, r, S(7));
             TextRenderer.DrawText(g, text, fSmall, r, Theme.Text, C);
             AddHit(r, key, click);
         }
 
+        int SettingsViewportTop => S(50);
+        int SettingsViewportH => Height - SettingsViewportTop - S(42);
+        int MaxSettingsScrollPx => Math.Max(0, settingsContentH - SettingsViewportH);
+
         void PaintSettings(Graphics g)
         {
             var st = app.S;
-            const int RH = 48;
+            const int RH = 44;
             int rh = S(RH);
 
-            IconButton(g, GBack, new Rectangle(Pad - S(4), S(12), S(32), S(32)), "back", ShowMain, fIconSmall);
-            TextRenderer.DrawText(g, "Settings", fTitle, new Rectangle(Pad + S(36), S(12), S(200), S(32)), Theme.Text, L);
+            TextRenderer.DrawText(g, "Settings", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
+            IconButton(g, GCancel, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "hide", () => { Hide(); LastHidden = DateTime.Now; }, fIconSmall);
 
-            // saving
-            int y = S(52);
+            int maxSet = MaxSettingsScrollPx;
+            scrollSetPx = Math.Max(0, Math.Min(scrollSetPx, maxSet));
+            scrollSetGoal = Math.Max(0, Math.Min(scrollSetGoal, maxSet));
+            int off = (int)Math.Round(scrollSetPx);
+
+            var viewRect = new Rectangle(NavW, SettingsViewportTop, ContentW, SettingsViewportH);
+            var gs = g.Save();
+            g.SetClip(viewRect);
+            int before = hits.Count;
+
+            int yStart = SettingsViewportTop + S(2) - off;
+            int y = yStart;
+
+            // Appearance
+            Section(g, "APPEARANCE", y);
+            var c = Card(g, y + S(19), 2, rh);
+            var themeRow = new Rectangle(c.X, c.Y, c.Width, rh);
+            RowText(g, themeRow, "Theme", "Dark, pure black OLED, or Light", S(180));
+            Segmented(g, new Rectangle(themeRow.Right - S(172), themeRow.Y + S(6), S(160), S(32)),
+                new[] { "Dark", "OLED", "Light" }, (int)st.ThemeMode, "theme",
+                i => { st.ThemeMode = (ThemeMode)i; st.Save(); app.RefreshAppearance(); });
+
+            ToggleRow(g, new Rectangle(c.X, c.Y + rh, c.Width, rh), "osu! Mode", "Pink theme + local replay MP4 renderer", "osumode", st.OsuMode,
+                () =>
+                {
+                    st.OsuMode = !st.OsuMode;
+                    st.Save();
+                    app.RefreshAppearance();
+                });
+
+            // Save to
+            y = c.Bottom + S(8);
             Section(g, "SAVE TO", y);
-            var c = Card(g, y + S(20), 1, rh);
+            c = Card(g, y + S(19), 1, rh);
             RowText(g, c, "Download folder", ShortFolder(st.Folder), S(92));
-            SmallButton(g, new Rectangle(c.Right - S(84), c.Y + S(10), S(72), S(28)), "Change", "changefolder", app.ChangeFolder);
+            SmallButton(g, new Rectangle(c.Right - S(84), c.Y + S(8), S(72), S(28)), "Change", "changefolder", app.ChangeFolder);
 
-            // downloads
-            y = c.Bottom + S(10);
+            // Downloads
+            y = c.Bottom + S(8);
             Section(g, "DOWNLOADS", y);
-            c = Card(g, y + S(20), 3, rh);
+            c = Card(g, y + S(19), 3, rh);
             ToggleRow(g, new Rectangle(c.X, c.Y, c.Width, rh), "Watch clipboard", "Offer to pour links you copy", "clip", st.WatchClipboard,
                 () => { st.WatchClipboard = !st.WatchClipboard; st.Save(); });
             ToggleRow(g, new Rectangle(c.X, c.Y + rh, c.Width, rh), "Cover art and info", "Saved inside each file", "extras", st.EmbedExtras,
                 () => { st.EmbedExtras = !st.EmbedExtras; st.Save(); });
             var par = new Rectangle(c.X, c.Y + rh * 2, c.Width, rh);
             RowText(g, par, "Downloads at once", "How many run together", S(150));
-            Segmented(g, new Rectangle(par.Right - S(142), par.Y + S(8), S(130), S(32)), new[] { "1", "2", "3", "4" }, st.Parallel - 1, "par",
+            Segmented(g, new Rectangle(par.Right - S(142), par.Y + S(6), S(130), S(32)), new[] { "1", "2", "3", "4" }, st.Parallel - 1, "par",
                 i => { st.Parallel = i + 1; st.Save(); app.Dl.Pump(); Invalidate(); });
 
-            // app
-            y = c.Bottom + S(10);
+            // App
+            y = c.Bottom + S(8);
             Section(g, "APP", y);
-            c = Card(g, y + S(20), 4, rh);
-            ToggleRow(g, new Rectangle(c.X, c.Y, c.Width, rh), "OLED black", "Pure black background", "oled", st.Oled,
-                () => { st.Oled = !st.Oled; st.Save(); ApplyTheme(st.Oled); });
-            ToggleRow(g, new Rectangle(c.X, c.Y + rh, c.Width, rh), "Start with Windows", "Waits quietly in the tray", "startup", startWithWindows,
+            c = Card(g, y + S(19), 3, rh);
+            ToggleRow(g, new Rectangle(c.X, c.Y, c.Width, rh), "Start with Windows", "Waits quietly in the tray", "startup", startWithWindows,
                 () => { Settings.StartWithWindows = !startWithWindows; startWithWindows = Settings.StartWithWindows; });
-            ToggleRow(g, new Rectangle(c.X, c.Y + rh * 2, c.Width, rh), "Keep yt-dlp updated", "Checks once a day", "autoupdate", st.AutoUpdate,
+            ToggleRow(g, new Rectangle(c.X, c.Y + rh, c.Width, rh), "Keep yt-dlp updated", "Checks once a day", "autoupdate", st.AutoUpdate,
                 () => { st.AutoUpdate = !st.AutoUpdate; st.Save(); });
-            var upd = new Rectangle(c.X, c.Y + rh * 3, c.Width, rh);
+            var upd = new Rectangle(c.X, c.Y + rh * 2, c.Width, rh);
             RowText(g, upd, "Update yt-dlp", app.UpdateNote.Length > 0 ? app.UpdateNote : "If a site stops working", S(112));
-            SmallButton(g, new Rectangle(upd.Right - S(104), upd.Y + S(10), S(92), S(28)), "Update now", "updatenow", app.UpdateNow);
+            SmallButton(g, new Rectangle(upd.Right - S(104), upd.Y + S(8), S(92), S(28)), "Update now", "updatenow", app.UpdateNow);
+
+            settingsContentH = c.Bottom - yStart + S(8);
+            for (int k = before; k < hits.Count; k++) hits[k].R = Rectangle.Intersect(hits[k].R, viewRect);
+            g.Restore(gs);
+
+            if (MaxSettingsScrollPx > 0)
+            {
+                int trackH = SettingsViewportH - S(8);
+                int thumbH = Math.Max(S(24), trackH * SettingsViewportH / Math.Max(1, settingsContentH));
+                int thumbY = SettingsViewportTop + S(4) + (int)((long)(trackH - thumbH) * off / Math.Max(1, MaxSettingsScrollPx));
+                Theme.Fill(g, new Rectangle(W - S(5), thumbY, S(3), thumbH), Theme.Track, S(2));
+            }
 
             // footer
-            var v = Application.ProductVersion;
-            var fr = new Rectangle(Pad + S(2), Height - S(40), S(160), S(30));
-            TextRenderer.DrawText(g, "Pour " + v, fSmall, fr, Theme.Dim, L);
-            var ex = new Rectangle(W - Pad - S(84), Height - S(40), S(84), S(30));
+            var ex = new Rectangle(W - Pad - S(84), Height - S(36), S(84), S(28));
             TextRenderer.DrawText(g, "Exit Pour", fSmall, ex, hover == "exit" ? Theme.Red : Theme.Sub, R);
             AddHit(ex, "exit", app.ExitSoon);
         }
 
-        // ------------------------------------------------------------ mouse
+        // ------------------------------------------------------------ mouse & scrolling
         void UpdateHover(Point p)
         {
             var h = FindHit(p);
@@ -710,7 +1428,7 @@ namespace Pour
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            UpdateHover(e.Location);
+            try { UpdateHover(e.Location); } catch (Exception ex) { Log.Crash(ex); }
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -722,21 +1440,24 @@ namespace Pour
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            pressed = FindHit(e.Location)?.Key;
-            Invalidate();
+            try { pressed = FindHit(e.Location)?.Key; Invalidate(); }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            var h = FindHit(e.Location);
-            string was = pressed;
-            pressed = null;
-            Invalidate();
-            // only a press and release on the same thing counts (not a release left over from a menu or a drag)
-            if (h == null || h.Key != was) return;
-            if (e.Button == MouseButtons.Left) h.Click?.Invoke();
-            else if (e.Button == MouseButtons.Right) h.Right?.Invoke(e.Location);
+            try
+            {
+                var h = FindHit(e.Location);
+                string was = pressed;
+                pressed = null;
+                Invalidate();
+                if (h == null || h.Key != was) return;
+                if (e.Button == MouseButtons.Left) h.Click?.Invoke();
+                else if (e.Button == MouseButtons.Right) h.Right?.Invoke(e.Location);
+            }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         int MaxScrollPx => Math.Max(0, (app.Dl.Jobs.Count - MaxRows) * RowH);
@@ -745,31 +1466,56 @@ namespace Pour
 
         void ScrollStep()
         {
-            float d = scrollGoal - scrollPx;
-            bool done = Math.Abs(d) < 0.6f;
-            if (done) { scrollPx = scrollGoal; scrollAnim.Stop(); }
-            else scrollPx += d * 0.3f;
+            bool more = false;
+            if (activePage == NavPage.Downloads)
+            {
+                float d = scrollGoal - scrollPx;
+                if (Math.Abs(d) < 0.6f) scrollPx = scrollGoal;
+                else { scrollPx += d * 0.3f; more = true; }
+            }
+            else if (activePage == NavPage.Settings)
+            {
+                float d = scrollSetGoal - scrollSetPx;
+                if (Math.Abs(d) < 0.6f) scrollSetPx = scrollSetGoal;
+                else { scrollSetPx += d * 0.3f; more = true; }
+            }
+            if (!more) scrollAnim.Stop();
             Invalidate();
             Update();
-            if (done) UpdateHover(PointToClient(Cursor.Position));   // rows moved under a still mouse
+            if (!more) UpdateHover(PointToClient(Cursor.Position));
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (settingsOpen) return;
-            // the real delta: a touchpad scrolls by the pixel, a wheel notch by one row
-            scrollGoal = Math.Max(0, Math.Min(MaxScrollPx, scrollGoal - e.Delta * RowH / 120f));
-            if (!scrollAnim.Enabled) scrollAnim.Start();
+            if (activePage == NavPage.Downloads)
+            {
+                scrollGoal = Math.Max(0, Math.Min(MaxScrollPx, scrollGoal - e.Delta * RowH / 120f));
+                if (!scrollAnim.Enabled) scrollAnim.Start();
+            }
+            else if (activePage == NavPage.Settings)
+            {
+                scrollSetGoal = Math.Max(0, Math.Min(MaxSettingsScrollPx, scrollSetGoal - e.Delta * S(48) / 120f));
+                if (!scrollAnim.Enabled) scrollAnim.Start();
+            }
         }
 
         // test harness: draw the current state to a picture
-        internal void RenderTo(Bitmap b, bool settings)
+        internal void RenderTo(Bitmap b, bool settings) => RenderPageTo(b, settings ? NavPage.Settings : NavPage.Downloads);
+
+        internal void RenderPageTo(Bitmap b, NavPage page)
         {
-            if (settings) ShowSettings(); else if (settingsOpen) ShowMain();
+            SwitchPage(page);
             DrawToBitmap(b, new Rectangle(0, 0, Width, Height));
-            // a hidden form skips its child boxes
-            if (!settings && app.S.Gif) foreach (var box in new[] { clipFrom, clipTo }) box.DrawToBitmap(b, box.Bounds);
+            if (page == NavPage.Downloads && app.S.Gif)
+                foreach (var box in new[] { clipFrom, clipTo }) box.DrawToBitmap(b, box.Bounds);
+        }
+
+        internal void SetReplayForTest(OsuReplay r)
+        {
+            osuScannedOnce = true;
+            loadedReplay = r;
+            osuReplayError = null;
         }
     }
 }
