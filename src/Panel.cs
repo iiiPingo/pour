@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -16,13 +17,26 @@ namespace Pour
     enum NavPage { Downloads, Osu, Settings }
     enum OsuRenderAction { OpenWhenDone, AsLink }
 
+    sealed class DropdownItem
+    {
+        public string Text;
+        public string Badge;
+        public bool SeparatorBefore;
+        public DropdownItem(string text, string badge = null, bool separatorBefore = false)
+        {
+            Text = text;
+            Badge = badge;
+            SeparatorBefore = separatorBefore;
+        }
+    }
+
     // Custom-drawn dropdown popup (no native white ComboBox / ListBox)
     sealed class DropdownPopup : Form
     {
-        readonly List<string> items;
+        readonly List<DropdownItem> items;
         readonly int selectedIndex;
         readonly float s;
-        readonly Font fBody, fIcon;
+        readonly Font fBody, fIcon, fBadge;
         readonly Action<int> onPick;
         readonly Action onClose;
         int hover = -1;
@@ -37,8 +51,12 @@ namespace Pour
         readonly int visibleCount;
 
         public DropdownPopup(List<string> items, int selectedIndex, int width, Point screenPos, float scale, Action<int> onPick, Action onClose)
+            : this((items ?? new List<string>()).Select(t => new DropdownItem(t)).ToList(), selectedIndex, width, screenPos, scale, onPick, onClose)
+        { }
+
+        public DropdownPopup(List<DropdownItem> items, int selectedIndex, int width, Point screenPos, float scale, Action<int> onPick, Action onClose)
         {
-            this.items = items ?? new List<string>();
+            this.items = items ?? new List<DropdownItem>();
             this.selectedIndex = selectedIndex;
             this.s = scale;
             this.onPick = onPick;
@@ -55,6 +73,7 @@ namespace Pour
 
             fBody = Theme.Ui(9.5f);
             fIcon = new Font(Theme.IconFont, 9f);
+            fBadge = Theme.Ui(7.75f);
 
             var wa = Screen.FromPoint(screenPos).WorkingArea;
             int maxVisByScreen = Math.Max(3, (wa.Height - S(24) - Pad * 2) / Math.Max(1, RowH));
@@ -167,13 +186,34 @@ namespace Pour
             {
                 int y = Pad + i * RowH - off;
                 if (y > clip.Bottom) break;
+                var item = items[i];
+                if (item.SeparatorBefore && i > 0)
+                {
+                    using (var pen = new Pen(Theme.Border, Math.Max(1, s)))
+                        g.DrawLine(pen, Pad + S(6), y, Width - Pad - (MaxScrollPx > 0 ? S(10) : S(6)), y);
+                }
                 var r = new Rectangle(Pad, y, Width - Pad * 2 - (MaxScrollPx > 0 ? S(6) : 0), RowH);
                 if (i == hover) Theme.Fill(g, r, Theme.MenuHi, S(6));
                 bool sel = i == selectedIndex;
                 if (sel)
                     TextRenderer.DrawText(g, "\uE73E", fIcon, new Rectangle(r.X + S(6), r.Y, S(18), r.Height), Theme.AccentText,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                TextRenderer.DrawText(g, items[i], fBody, new Rectangle(r.X + S(26), r.Y, r.Width - S(32), r.Height),
+
+                int rightUsed = 0;
+                if (!string.IsNullOrEmpty(item.Badge))
+                {
+                    int bw = TextRenderer.MeasureText(g, item.Badge, fBadge, Size.Empty,
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + S(12);
+                    int bh = S(18);
+                    var br = new Rectangle(r.Right - bw - S(6), r.Y + (r.Height - bh) / 2, bw, bh);
+                    Theme.Fill(g, br, sel ? Theme.AccentSoft : Theme.Field, S(5));
+                    Theme.Stroke(g, br, sel ? Theme.Accent : Theme.Border, S(5), Math.Max(1, s));
+                    TextRenderer.DrawText(g, item.Badge, fBadge, br, sel ? Theme.AccentText : Theme.Sub,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                    rightUsed = bw + S(12);
+                }
+
+                TextRenderer.DrawText(g, item.Text, fBody, new Rectangle(r.X + S(26), r.Y, Math.Max(1, r.Width - S(32) - rightUsed), r.Height),
                     sel ? Theme.Text : Theme.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
@@ -189,7 +229,7 @@ namespace Pour
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { scrollAnim.Dispose(); fBody.Dispose(); fIcon.Dispose(); }
+            if (disposing) { scrollAnim.Dispose(); fBody.Dispose(); fIcon.Dispose(); fBadge.Dispose(); }
             base.Dispose(disposing);
         }
     }
@@ -246,6 +286,7 @@ namespace Pour
         double osuProgress = -1;
         bool osuIsError;
         bool osuUploading;
+        bool osuInstalling;
         bool osuOpenWhenDone;
         string osuOutputPath;
         string osuUploadedUrl;
@@ -277,7 +318,7 @@ namespace Pour
         int RowH => S(62);
         int FooterH => S(36);
         int SettingsH => S(578);
-        int OsuH => S(596);
+        int OsuH => S(626);
         int VisibleRows => Math.Max(1, Math.Min(MaxRows, app.Dl.Jobs.Count));
         int ListH => app.Dl.Jobs.Count == 0 ? S(92) : VisibleRows * RowH;
 
@@ -423,7 +464,7 @@ namespace Pour
                     if (!Visible) return;
                     if (activePage == NavPage.Downloads && app.Dl.Jobs.Any(j => j.State == JobState.Running && (j.Progress < 0 || j.Phase == "Finishing")))
                         Invalidate();
-                    else if (activePage == NavPage.Osu && (OsuEngine.IsBusy || osuUploading) && osuProgress < 0)
+                    else if (activePage == NavPage.Osu && (OsuEngine.IsBusy || osuUploading || osuInstalling) && osuProgress < 0)
                         Invalidate();
                     else if (activePage == NavPage.Osu && osuCopiedUntil > DateTime.MinValue && DateTime.Now >= osuCopiedUntil)
                     { osuCopiedUntil = DateTime.MinValue; Invalidate(); }
@@ -733,7 +774,7 @@ namespace Pour
 
         void SyncOsuPoll()
         {
-            bool shouldRun = app.S.OsuMode && Visible && activePage == NavPage.Osu && !OsuEngine.IsBusy && !osuUploading;
+            bool shouldRun = app.S.OsuMode && Visible && activePage == NavPage.Osu && !OsuEngine.IsBusy && !osuUploading && !osuInstalling;
             if (shouldRun) { if (!osuPoll.Enabled) osuPoll.Start(); }
             else { if (osuPoll.Enabled) osuPoll.Stop(); }
         }
@@ -785,7 +826,7 @@ namespace Pour
 
         void PollLatestReplay()
         {
-            if (!app.S.OsuMode || !Visible || activePage != NavPage.Osu || OsuEngine.IsBusy || osuUploading) return;
+            if (!app.S.OsuMode || !Visible || activePage != NavPage.Osu || OsuEngine.IsBusy || osuUploading || osuInstalling) return;
             ScanReplays(fromPoll: true);
         }
 
@@ -839,7 +880,7 @@ namespace Pour
             {
                 string stableRoot = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
                 string lazerRoot = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
-                if (!fromPoll) cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir);
+                if (!fromPoll) cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir, lazerRoot);
                 var src = ActiveOsuSource();
                 string newest = OsuPaths.FindNewestReplay(src, stableRoot, lazerRoot, out var from);
                 DateTime wt = !string.IsNullOrEmpty(newest) && File.Exists(newest) ? File.GetLastWriteTimeUtc(newest) : DateTime.MinValue;
@@ -849,7 +890,7 @@ namespace Pour
                     if (!fromPoll && newest == null) { loadedReplay = null; Invalidate(); }
                     return;
                 }
-                if (fromPoll) cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir);
+                if (fromPoll) cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir, lazerRoot);
                 LoadReplayFile(newest, from, isManual: false);
             }
             catch (Exception ex)
@@ -976,23 +1017,33 @@ namespace Pour
         void ShowSkinDropdown(Rectangle anchor)
         {
             string stableRoot = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
-            cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir);
-            var skins = cachedSkins != null && cachedSkins.Count > 0 ? cachedSkins : new List<string> { "Default" };
-            if (!skins.Contains(app.S.OsuSkin, StringComparer.OrdinalIgnoreCase))
+            string lazerRoot = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
+            var menuItems = OsuPaths.BuildSkinMenuItems(stableRoot, OsuEngine.CachedSkinsDir, lazerRoot);
+            if (menuItems.Count == 0)
+                menuItems.Add(new SkinMenuItem { Name = "Default" });
+            cachedSkins = menuItems.Where(m => !m.NeedsInstall).Select(m => m.Name).ToList();
+
+            if (!menuItems.Any(m => m.Name.Equals(app.S.OsuSkin, StringComparison.OrdinalIgnoreCase))
+                && !string.IsNullOrWhiteSpace(app.S.OsuSkin))
             {
-                skins = new List<string>(skins);
-                if (!string.IsNullOrWhiteSpace(app.S.OsuSkin)) skins.Add(app.S.OsuSkin);
+                menuItems.Add(new SkinMenuItem { Name = app.S.OsuSkin, Curated = OsuPaths.FindCuratedSkin(app.S.OsuSkin) });
             }
-            int sel = skins.FindIndex(x => x.Equals(app.S.OsuSkin, StringComparison.OrdinalIgnoreCase));
+
+            int sel = menuItems.FindIndex(x => x.Name.Equals(app.S.OsuSkin, StringComparison.OrdinalIgnoreCase));
             if (sel < 0) sel = 0;
+
+            var popItems = menuItems.Select(m => new DropdownItem(m.Name, m.NeedsInstall ? "Install" : null, m.SeparatorBefore)).ToList();
             SuppressHide = true;
-            var pop = new DropdownPopup(skins, sel, Math.Max(anchor.Width, S(212)), PointToScreen(new Point(anchor.X, anchor.Bottom + S(4))), s,
+            var pop = new DropdownPopup(popItems, sel, Math.Max(anchor.Width, S(252)), PointToScreen(new Point(anchor.X, anchor.Bottom + S(4))), s,
                 idx =>
                 {
-                    string chosen = skins[idx];
-                    app.S.OsuSkin = chosen;
+                    var chosen = menuItems[idx];
+                    app.S.OsuSkin = chosen.Name;
                     app.S.Save();
-                    EnsurePickedSkinExtractedAsync(chosen);
+                    if (chosen.NeedsInstall && chosen.Curated != null)
+                        InstallCuratedSkinUiAsync(chosen.Curated);
+                    else
+                        EnsurePickedSkinExtractedAsync(chosen.Name);
                     Invalidate();
                 },
                 () => { SuppressHide = false; if (Visible) Activate(); });
@@ -1004,9 +1055,59 @@ namespace Pour
             try
             {
                 string stableRoot = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
-                await Task.Run(() => OsuPaths.EnsureSkinExtracted(skinName, stableRoot, OsuEngine.CachedSkinsDir));
+                string lazerRoot = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
+                await Task.Run(() => OsuPaths.EnsureSkinExtracted(skinName, stableRoot, OsuEngine.CachedSkinsDir, lazerRoot));
             }
             catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        async void InstallCuratedSkinUiAsync(CuratedSkin curated)
+        {
+            if (curated == null || OsuEngine.IsBusy || osuUploading || osuInstalling) return;
+            osuCts?.Dispose();
+            osuCts = new CancellationTokenSource();
+            osuInstalling = true;
+            osuIsError = false;
+            osuStatus = "Installing skin " + curated.Name + "…";
+            osuProgress = -1;
+            SyncOsuPoll();
+            Invalidate();
+            try
+            {
+                string installed = await OsuEngine.InstallCuratedSkinAsync(curated, OsuEngine.CachedSkinsDir, (msg, p) =>
+                {
+                    if (IsDisposed) return;
+                    Action apply = () => { osuStatus = msg; osuProgress = p; Invalidate(); };
+                    if (IsHandleCreated) BeginInvoke(apply);
+                    else apply();
+                }, osuCts.Token);
+
+                string stableRoot = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
+                string lazerRoot = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
+                cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir, lazerRoot);
+                app.S.OsuSkin = installed;
+                app.S.Save();
+                osuStatus = "Installed skin " + installed;
+                osuProgress = 1;
+            }
+            catch (OperationCanceledException)
+            {
+                osuStatus = "Skin install canceled";
+                osuProgress = -1;
+            }
+            catch (Exception ex)
+            {
+                Log.Crash(ex);
+                osuIsError = true;
+                osuStatus = "Couldn't install skin: " + ex.Message;
+                osuProgress = -1;
+            }
+            finally
+            {
+                osuInstalling = false;
+                SyncOsuPoll();
+                Invalidate();
+            }
         }
 
         void BrowseSkinOsk()
@@ -1038,7 +1139,8 @@ namespace Pour
             {
                 string importedName = await Task.Run(() => OsuPaths.ImportOskSkin(oskPath, OsuEngine.CachedSkinsDir));
                 string stableRoot = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
-                cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir);
+                string lazerRoot = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
+                cachedSkins = OsuPaths.ListSkins(stableRoot, OsuEngine.CachedSkinsDir, lazerRoot);
                 app.S.OsuSkin = importedName;
                 app.S.Save();
                 osuStatus = "Imported skin " + importedName;
@@ -1204,10 +1306,11 @@ namespace Pour
         }
 
         internal async Task<string> CopyOrUploadLinkAsync(
-            Func<string, string, IReadOnlyDictionary<string, string>, Action<double>, CancellationToken, Task<string>> postMultipart,
+            HttpMessageHandler httpHandler,
             Func<string, bool> copyToClipboard,
             CancellationToken ct,
-            bool marshalUi = false)
+            bool marshalUi = false,
+            Func<string, string, CancellationToken, Task<string>> compressForUpload = null)
         {
             if (string.IsNullOrEmpty(osuOutputPath) || !File.Exists(osuOutputPath))
                 return null;
@@ -1248,7 +1351,7 @@ namespace Pour
                     };
                     if (marshalUi && IsHandleCreated) BeginInvoke(apply);
                     else apply();
-                }, ct, postMultipart);
+                }, ct, httpHandler, compressForUpload);
 
                 osuUploading = false;
                 osuUploadedUrl = link;
@@ -1294,7 +1397,7 @@ namespace Pour
             osuOpenWhenDone = false;
             try { osuCts?.Cancel(); } catch { }
             OsuEngine.CancelAndCleanup();
-            osuStatus = osuUploading ? "Canceling upload…" : "Canceling…";
+            osuStatus = osuUploading ? "Canceling upload…" : osuInstalling ? "Canceling install…" : "Canceling…";
             Invalidate();
         }
 
@@ -1333,7 +1436,7 @@ namespace Pour
             if (click != null) AddHit(r, key, click, null, tipText);
         }
 
-        void Button(Graphics g, Rectangle r, string text, string glyph, string key, Action click, bool primary, bool enabled = true, bool compact = false, bool inCard = false)
+        void Button(Graphics g, Rectangle r, string text, string glyph, string key, Action click, bool primary, bool enabled = true, bool compact = false, bool inCard = false, string tipText = null)
         {
             bool hot = enabled && hover == key, down = hot && pressed == key;
             Color restBg = inCard ? Theme.Field : Theme.Card;
@@ -1349,7 +1452,7 @@ namespace Pour
             int x = r.X + Math.Max(S(6), (r.Width - tw - iw) / 2);
             if (glyph != null) TextRenderer.DrawText(g, glyph, fIconSmall, new Rectangle(x, r.Y, iconW, r.Height), fg, C);
             TextRenderer.DrawText(g, text, tf, new Rectangle(x + iw, r.Y, Math.Min(tw + S(2), Math.Max(1, r.Right - S(6) - x - iw)), r.Height), fg, L);
-            if (enabled) AddHit(r, key, click);
+            if (enabled) AddHit(r, key, click, null, tipText);
         }
 
         void Segmented(Graphics g, Rectangle r, string[] labels, int selected, string key, Action<int> pick, float[] weights = null, bool inCard = false)
@@ -1692,7 +1795,7 @@ namespace Pour
         Rectangle dimTrack, volTrack;
         Action<int> dimSet, volSet;
 
-        void OptionChip(Graphics g, Rectangle r, string text, bool on, string key, Action toggle)
+        void OptionChip(Graphics g, Rectangle r, string text, bool on, string key, Action toggle, string tipText = null)
         {
             bool hot = hover == key;
             Theme.Fill(g, r, on ? Theme.AccentSoft : (hot ? Theme.CardHover : Theme.Field), S(7));
@@ -1704,7 +1807,7 @@ namespace Pour
             int tx = on ? r.X + S(22) : r.X + S(6);
             int tw = on ? r.Width - S(28) : r.Width - S(12);
             TextRenderer.DrawText(g, text, fSmall, new Rectangle(tx, r.Y, tw, r.Height), on ? Theme.Text : Theme.Sub, on ? L : C);
-            AddHit(r, key, toggle);
+            AddHit(r, key, toggle, null, tipText);
         }
 
         void PaintOsu(Graphics g)
@@ -1771,7 +1874,7 @@ namespace Pour
 
             // 3-button action row: Render & open | Render as link | Browse
             y = card.Bottom + S(8);
-            bool busy = OsuEngine.IsBusy || osuUploading;
+            bool busy = OsuEngine.IsBusy || osuUploading || osuInstalling;
             bool canRender = !busy && loadedReplay != null && loadedReplay.IsStandard;
             int agap = S(6);
             int browseW = S(96);
@@ -1784,7 +1887,8 @@ namespace Pour
 
             if (busy)
             {
-                Button(g, new Rectangle(CX, y, CW, S(38)), osuUploading ? "Cancel upload" : "Cancel render", GCancel, "osucancel", CancelOsuWork, false);
+                string cancelLbl = osuUploading ? "Cancel upload" : osuInstalling ? "Cancel install" : "Cancel render";
+                Button(g, new Rectangle(CX, y, CW, S(38)), cancelLbl, GCancel, "osucancel", CancelOsuWork, false);
             }
             else
             {
@@ -1823,7 +1927,7 @@ namespace Pour
                     ? (osuCopiedWhat == "video" ? "Copied video to clipboard" : "Link copied · " + (osuUploadedUrl ?? ""))
                     : (!string.IsNullOrEmpty(osuUploadedUrl) ? "Link copied · " + osuUploadedUrl : "Saved " + Path.GetFileName(osuOutputPath));
 
-                TextRenderer.DrawText(g, topStatus, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(6), progCard.Width - S(28), S(18)), Theme.Green, LPath);
+                TextRenderer.DrawText(g, topStatus, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(6), progCard.Width - S(28), S(18)), Theme.Green, L);
 
                 int bx = progCard.X + S(14);
                 int bwTotal = progCard.Width - S(28);
@@ -1838,7 +1942,8 @@ namespace Pour
                         if (app.CopyFileToClipboard(osuOutputPath)) { osuCopiedWhat = "video"; osuCopiedUntil = DateTime.Now.AddSeconds(2); Invalidate(); }
                     }, !hasLink, true, true, true);
                 Button(g, new Rectangle(bx + cw + bgap, by, cw, S(28)),
-                    copiedFlash && osuCopiedWhat == "link" ? "Copied!" : "Copy link", GLink, "osucopylink", StartCopyOrUploadLink, hasLink, true, true, true);
+                    copiedFlash && osuCopiedWhat == "link" ? "Copied!" : "Copy link", GLink, "osucopylink", StartCopyOrUploadLink, hasLink, true, true, true,
+                    "Upload video and copy a direct Discord-embeddable link");
                 Button(g, new Rectangle(bx + (cw + bgap) * 2, by, cwLast, S(28)),
                     "Open folder", GFolder, "osuopen", () => app.ShowFileInFolder(osuOutputPath, OsuPaths.OsuOutputDir(app.S.Folder)), false, true, true, true);
             }
@@ -1867,7 +1972,7 @@ namespace Pour
             Section(g, "RENDER SETTINGS", y);
             y += S(18);
             int rh = S(42);
-            int togH = S(46);
+            int togH = S(76);
             var setCard = new Rectangle(CX, y, CW, rh * 5 + togH);
             Theme.Fill(g, setCard, Theme.Card, S(10));
             Edge(g, setCard, S(10));
@@ -1890,7 +1995,7 @@ namespace Pour
             Theme.Fill(g, addSkinR, hover == "osuaddskin" ? Theme.Selected : Theme.Field, S(7));
             Edge(g, addSkinR, S(7));
             TextRenderer.DrawText(g, GAdd, fIconSmall, addSkinR, hover == "osuaddskin" ? Theme.Text : Theme.Sub, C);
-            AddHit(addSkinR, "osuaddskin", BrowseSkinOsk, null, "Import .osk skin");
+            AddHit(addSkinR, "osuaddskin", BrowseSkinOsk, null, "Import .osk skin (in osu! lazer: Settings > Skin > Export)");
 
             // Row 3: Quality
             var r3 = new Rectangle(setCard.X, y + rh * 2, setCard.Width, rh);
@@ -1910,14 +2015,17 @@ namespace Pour
             var r5 = new Rectangle(setCard.X, y + rh * 4, setCard.Width, rh);
             DrawSlider(g, r5, "Volume", st.OsuVolume, "osuvol", v => { st.OsuVolume = v; });
 
-            // Row 6: Toggle row (PP counter, Hit error bar, Storyboard / Video)
+            // Row 6: Toggle grid (PP counter, Hit error / Storyboard / Video, Clean play)
             var r6 = new Rectangle(setCard.X, y + rh * 5, setCard.Width, togH);
             int pad = S(14), gap = S(6);
-            int innerW = r6.Width - pad * 2 - gap * 2;
-            int w1 = (int)(innerW * 0.30f), w2 = (int)(innerW * 0.28f), w3 = innerW - w1 - w2;
-            OptionChip(g, new Rectangle(r6.X + pad, r6.Y + S(8), w1, S(30)), "PP counter", st.OsuPp, "osupp", () => { st.OsuPp = !st.OsuPp; st.Save(); Invalidate(); });
-            OptionChip(g, new Rectangle(r6.X + pad + w1 + gap, r6.Y + S(8), w2, S(30)), "Hit error", st.OsuHitError, "osuhit", () => { st.OsuHitError = !st.OsuHitError; st.Save(); Invalidate(); });
-            OptionChip(g, new Rectangle(r6.X + pad + w1 + gap + w2 + gap, r6.Y + S(8), w3, S(30)), "Storyboard / Video", st.OsuStoryboard, "osusb", () => { st.OsuStoryboard = !st.OsuStoryboard; st.Save(); Invalidate(); });
+            int halfW = (r6.Width - pad * 2 - gap) / 2;
+            int rightHalfW = r6.Width - pad * 2 - gap - halfW;
+            int ch = S(28);
+            OptionChip(g, new Rectangle(r6.X + pad, r6.Y + S(8), halfW, ch), "PP counter", st.OsuPp, "osupp", () => { st.OsuPp = !st.OsuPp; st.Save(); Invalidate(); });
+            OptionChip(g, new Rectangle(r6.X + pad + halfW + gap, r6.Y + S(8), rightHalfW, ch), "Hit error", st.OsuHitError, "osuhit", () => { st.OsuHitError = !st.OsuHitError; st.Save(); Invalidate(); });
+            OptionChip(g, new Rectangle(r6.X + pad, r6.Y + S(41), halfW, ch), "Storyboard / Video", st.OsuStoryboard, "osusb", () => { st.OsuStoryboard = !st.OsuStoryboard; st.Save(); Invalidate(); });
+            OptionChip(g, new Rectangle(r6.X + pad + halfW + gap, r6.Y + S(41), rightHalfW, ch), "Clean play", st.OsuCleanPlay, "osucleanplay", () => { st.OsuCleanPlay = !st.OsuCleanPlay; st.Save(); Invalidate(); },
+                "Circle hitsounds only: mutes combo break and slider sounds, hides 50/100/miss");
 
             // Footer hint
             TextRenderer.DrawText(g, "Drop an .osr replay or .osk skin onto this page", fSmall,
@@ -2414,8 +2522,9 @@ namespace Pour
 
         internal async Task RunRenderAsLinkForTestAsync(
             string renderedFile,
-            Func<string, string, IReadOnlyDictionary<string, string>, Action<double>, CancellationToken, Task<string>> postMultipart,
-            Action<string> copyToClipboard)
+            HttpMessageHandler httpHandler,
+            Action<string> copyToClipboard,
+            Func<string, string, CancellationToken, Task<string>> compressForUpload = null)
         {
             osuUploadedUrl = null;
             osuCopiedWhat = null;
@@ -2426,7 +2535,7 @@ namespace Pour
             osuStatus = "Uploading…";
             try
             {
-                string link = await OsuEngine.UploadVideoAsync(renderedFile, (msg, p) => { osuStatus = msg; osuProgress = p; }, CancellationToken.None, postMultipart);
+                string link = await OsuEngine.UploadVideoAsync(renderedFile, (msg, p) => { osuStatus = msg; osuProgress = p; }, CancellationToken.None, httpHandler, compressForUpload);
                 osuUploadedUrl = link;
                 copyToClipboard?.Invoke(link);
                 osuCopiedWhat = "link";

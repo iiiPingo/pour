@@ -220,13 +220,150 @@ namespace Pour
                 && !skins.Contains("User"));
 
             string importedName = OsuPaths.ImportOskSkin(Path.Combine(tmp, "ImportedSkin.osk"), cachedSkinsTestDir);
-            var skinsAfterImport = OsuPaths.ListSkins(stableRoot, cachedSkinsTestDir);
-            Check("ImportOskSkin extracts skin assets and lists imported skin",
+            byte[] lazerOskZip = MakeStoredZipBytes("skin.ini", Encoding.UTF8.GetBytes("[General]\nName: LazerExportedSkin\n"));
+            File.WriteAllBytes(Path.Combine(lazerExports, "LazerExportedSkin.osk"), lazerOskZip);
+            var skinsAfterImport = OsuPaths.ListSkins(stableRoot, cachedSkinsTestDir, lazerRoot);
+            string extractedLazerSkinDir = OsuPaths.EnsureSkinExtracted("LazerExportedSkin", stableRoot, cachedSkinsTestDir, lazerRoot);
+            Check("ImportOskSkin and Lazer exports discover, deduplicate, and lazily extract .osk skins",
                 importedName == "ImportedSkin"
                 && File.Exists(Path.Combine(cachedSkinsTestDir, "ImportedSkin", "skin.ini"))
                 && skinsAfterImport.Contains("ImportedSkin")
+                && skinsAfterImport.Contains("LazerExportedSkin")
+                && File.Exists(Path.Combine(extractedLazerSkinDir ?? "", "skin.ini"))
                 && OsuPaths.ResolveSkinsDirForSkin(stableRoot, cachedSkinsTestDir, "ImportedSkin") == cachedSkinsTestDir
                 && OsuPaths.ResolveSkinsDirForSkin(stableRoot, cachedSkinsTestDir, "WhiteCat") == stableSkins);
+
+            // Curated minimal skins state, installed vs uninstalled badge, and o!rdr JSON URL parsing
+            var curatedStates = OsuPaths.GetCuratedSkinsState(stableRoot, cachedSkinsTestDir, lazerRoot);
+            var skinMenu = OsuPaths.BuildSkinMenuItems(stableRoot, cachedSkinsTestDir, lazerRoot);
+            var aristiaCurated = curatedStates.FirstOrDefault(x => x.Item1.Name == "Aristia");
+            var whiteCat21Curated = curatedStates.FirstOrDefault(x => x.Item1.Name == "WhiteCat 2.1");
+            var whiteCatMenuEntry = skinMenu.FirstOrDefault(x => x.Name == "WhiteCat 2.1");
+            var aristiaMenuEntry = skinMenu.FirstOrDefault(x => x.Name == "Aristia");
+            var firstCuratedEntry = skinMenu.FirstOrDefault(x => x.Name == "owoTuna v1.4 Selyu");
+            Check("Curated skin listing distinguishes installed local skins from uninstalled Install entries",
+                curatedStates.Count == 5
+                && aristiaCurated != null && aristiaCurated.Item2
+                && whiteCat21Curated != null && !whiteCat21Curated.Item2
+                && aristiaMenuEntry != null && !aristiaMenuEntry.NeedsInstall
+                && firstCuratedEntry != null && firstCuratedEntry.NeedsInstall && firstCuratedEntry.SeparatorBefore
+                && whiteCatMenuEntry != null && whiteCatMenuEntry.NeedsInstall && !whiteCatMenuEntry.SeparatorBefore
+                && skinMenu.Count(x => x.Name == "Aristia") == 1);
+
+            Check("o!rdr skin JSON parsing supports downloadLink, url, array, and skins[]",
+                OsuEngine.ParseOrdrSkinDownloadUrl("{\"skins\":[{\"skin\":\"WhiteCat_2.1\",\"presentationName\":\"WhiteCat 2.1\",\"url\":\"https://dl.issou.best/ordr/skins/WhiteCat.osk\"}]}", "WhiteCat 2.1") == "https://dl.issou.best/ordr/skins/WhiteCat.osk"
+                && OsuEngine.ParseOrdrSkinDownloadUrl("{\"skinName\":\"owoTuna v1.4 Selyu\",\"downloadLink\":\"https://dl.issou.best/skins/owoTuna.osk\"}", "owoTuna v1.4 Selyu") == "https://dl.issou.best/skins/owoTuna.osk"
+                && OsuEngine.ParseOrdrSkinDownloadUrl("[{\"name\":\"Rafis HDDT\",\"downloadUrl\":\"https://dl.issou.best/skins/Rafis.osk\"}]", "Rafis HDDT") == "https://dl.issou.best/skins/Rafis.osk");
+
+            // Mocked curated skin install via o!rdr -> .osk download -> cached skins dir
+            string curatedCacheDir = Path.Combine(tmp, "curated-cache");
+            byte[] tunaOsk = MakeStoredZipBytes("skin.ini", Encoding.UTF8.GetBytes("[General]\nName: owoTuna v1.4 Selyu\n"));
+            using (var skinHandler = new MockHttpHandler(req =>
+            {
+                string u = req.RequestUri.ToString();
+                if (u.StartsWith(OsuEngine.OrdrSkinsApiPrefix))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"skins\":[{\"presentationName\":\"owoTuna v1.4 Selyu\",\"downloadLink\":\"https://skins.example.test/owoTuna.osk\"}]}", Encoding.UTF8, "application/json")
+                    };
+                if (u == "https://skins.example.test/owoTuna.osk")
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(tunaOsk) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }))
+            {
+                string installedCuratedName = OsuEngine.InstallCuratedSkinAsync(
+                    OsuPaths.FindCuratedSkin("owoTuna v1.4 Selyu"), curatedCacheDir, null, CancellationToken.None, skinHandler).GetAwaiter().GetResult();
+                var afterCuratedState = OsuPaths.GetCuratedSkinsState(null, curatedCacheDir, null)
+                    .First(x => x.Item1.Name == "owoTuna v1.4 Selyu");
+                Check("InstallCuratedSkinAsync downloads, extracts once, and clears NeedsInstall state",
+                    installedCuratedName == "owoTuna v1.4 Selyu"
+                    && File.Exists(Path.Combine(curatedCacheDir, "owoTuna v1.4 Selyu", "skin.ini"))
+                    && afterCuratedState.Item2);
+            }
+
+            // Clean play skin patching: keeps original skin intact, writes 44-byte silent wav + 1x1 transparent png, strips mp3/ogg/animated variants
+            string origCleanSrc = Path.Combine(tmp, "orig-clean-src");
+            string cleanPatchDst = Path.Combine(tmp, "skins", OsuPaths.CleanTempSkinName);
+            Directory.CreateDirectory(origCleanSrc);
+            byte[] realHit = { 9, 8, 7, 6 };
+            File.WriteAllText(Path.Combine(origCleanSrc, "skin.ini"), "[General]\nName: CleanTest\n");
+            File.WriteAllBytes(Path.Combine(origCleanSrc, "normal-hitnormal.wav"), realHit);
+            File.WriteAllBytes(Path.Combine(origCleanSrc, "combobreak.mp3"), new byte[] { 1, 2, 3 });
+            File.WriteAllBytes(Path.Combine(origCleanSrc, "normal-sliderslide.ogg"), new byte[] { 4, 5, 6 });
+            File.WriteAllBytes(Path.Combine(origCleanSrc, "hit50-0.png"), new byte[] { 7, 8, 9 });
+            File.WriteAllBytes(Path.Combine(origCleanSrc, "hit100-12.png"), new byte[] { 7, 8, 9 });
+            File.WriteAllBytes(Path.Combine(origCleanSrc, "hit0-0@2x.png"), new byte[] { 7, 8, 9 });
+            File.WriteAllBytes(Path.Combine(origCleanSrc, "hit300.png"), new byte[] { 1, 1, 1 });
+
+            OsuPaths.PrepareCleanPlaySkin(origCleanSrc, cleanPatchDst);
+            bool pngValid1x1 = false;
+            using (var pngMs = new MemoryStream(File.ReadAllBytes(Path.Combine(cleanPatchDst, "hit0.png"))))
+            using (var bmp = new Bitmap(pngMs))
+                pngValid1x1 = bmp.Width == 1 && bmp.Height == 1 && bmp.GetPixel(0, 0).A == 0;
+
+            Check("Clean play skin patch writes 44-byte silent wavs, 1x1 transparent pngs, removes variants, leaves original untouched",
+                File.Exists(Path.Combine(origCleanSrc, "combobreak.mp3"))
+                && File.Exists(Path.Combine(origCleanSrc, "hit50-0.png"))
+                && !File.Exists(Path.Combine(cleanPatchDst, "combobreak.mp3"))
+                && !File.Exists(Path.Combine(cleanPatchDst, "normal-sliderslide.ogg"))
+                && !File.Exists(Path.Combine(cleanPatchDst, "hit50-0.png"))
+                && !File.Exists(Path.Combine(cleanPatchDst, "hit100-12.png"))
+                && !File.Exists(Path.Combine(cleanPatchDst, "hit0-0@2x.png"))
+                && File.Exists(Path.Combine(cleanPatchDst, "hit300.png"))
+                && File.ReadAllBytes(Path.Combine(cleanPatchDst, "normal-hitnormal.wav")).SequenceEqual(realHit)
+                && new FileInfo(Path.Combine(cleanPatchDst, "combobreak.wav")).Length == 44
+                && new FileInfo(Path.Combine(cleanPatchDst, "drum-sliderwhistle.wav")).Length == 44
+                && pngValid1x1);
+            OsuPaths.CleanupCleanTempSkin(cleanPatchDst);
+            Check("Clean play temp folder cleans up cleanly", !Directory.Exists(cleanPatchDst));
+
+            // Nested .osk flattening & ResolveRenderSkin parent folder routing
+            string nestedCache = Path.Combine(tmp, "nested-skins-cache");
+            byte[] nestedOskZip = MakeStoredZipBytes("InnerPack/skin.ini", Encoding.UTF8.GetBytes("[General]\nName: InnerPack\n"));
+            string nestedOskPath = Path.Combine(tmp, "WrappedSkin.osk");
+            File.WriteAllBytes(nestedOskPath, nestedOskZip);
+            string flatName = OsuPaths.ImportOskSkin(nestedOskPath, nestedCache);
+            Check("ImportOskSkin flattens nested .osk so skin.ini sits directly in skins/<SkinName>",
+                flatName == "WrappedSkin"
+                && File.Exists(Path.Combine(nestedCache, "WrappedSkin", "skin.ini"))
+                && !Directory.Exists(Path.Combine(nestedCache, "WrappedSkin", "InnerPack")));
+
+            // Pre-existing nested extracted skin gets auto-flattened when selected / resolved
+            string preNestedDir = Path.Combine(nestedCache, "PreNested", "InnerSub");
+            Directory.CreateDirectory(preNestedDir);
+            File.WriteAllText(Path.Combine(preNestedDir, "skin.ini"), "[General]\nName: PreNested\n");
+            File.WriteAllBytes(Path.Combine(preNestedDir, "cursor.png"), new byte[] { 1, 2, 3 });
+            OsuPaths.ResolveRenderSkin("PreNested", stableRoot, nestedCache, lazerRoot, false, out string resolvedParent, out string resolvedFolder);
+            Check("Already-extracted nested skin flattens and points OsuSkinsDir to its parent folder",
+                File.Exists(Path.Combine(nestedCache, "PreNested", "skin.ini"))
+                && File.Exists(Path.Combine(nestedCache, "PreNested", "cursor.png"))
+                && string.Equals(Path.GetFullPath(resolvedParent).TrimEnd('\\'), Path.GetFullPath(nestedCache).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                && resolvedFolder == "PreNested");
+
+            // Clean play ON switches OsuSkinsDir to Clean temp parent + _pour_clean_temp
+            OsuPaths.ResolveRenderSkin("WhiteCat", stableRoot, nestedCache, lazerRoot, true, out string cleanParent, out string cleanFolder);
+            string jsonCleanTemp = DanserConfig.BuildSettingsJson(new OsuRenderOptions { SkinsDir = cleanParent, Skin = cleanFolder, CleanPlay = true }, false);
+            var parsedCleanTemp = MiniJson.ParseObject(jsonCleanTemp);
+            var genCleanTemp = parsedCleanTemp["General"] as System.Collections.Generic.Dictionary<string, object>;
+            var skCleanTemp = parsedCleanTemp["Skin"] as System.Collections.Generic.Dictionary<string, object>;
+            Check("Clean play switches OsuSkinsDir to clean temp parent folder and CurrentSkin to _pour_clean_temp",
+                string.Equals(Path.GetFullPath(cleanParent).TrimEnd('\\'), Path.GetFullPath(nestedCache).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                && cleanFolder == OsuPaths.CleanTempSkinName
+                && Equals(genCleanTemp["OsuSkinsDir"], cleanParent)
+                && Equals(skCleanTemp["CurrentSkin"], OsuPaths.CleanTempSkinName)
+                && File.Exists(Path.Combine(nestedCache, OsuPaths.CleanTempSkinName, "skin.ini")));
+            OsuPaths.CleanupCleanTempSkin(Path.Combine(nestedCache, OsuPaths.CleanTempSkinName));
+
+            // -skin CLI arg & skin fallback trace warning
+            var dArgsSkin = DanserConfig.BuildArgs(sNew, "pour", "play", "WrappedSkin");
+            Check("danser CLI args include -skin=<name> for non-default skin", dArgsSkin.Contains("-skin=WrappedSkin"));
+            string fallbackLogged = null;
+            bool caughtFallback = OsuEngine.CheckSkinFallbackLog(
+                "[out] Skin \"WrappedSkin\" not found, falling back to \"default\" skin\n",
+                new OsuRenderOptions { Skin = "WrappedSkin", SkinsDir = nestedCache },
+                msg => fallbackLogged = msg);
+            Check("CheckSkinFallbackLog logs OsuSkinsDir and skin name on danser skin fallback",
+                caughtFallback && !string.IsNullOrEmpty(fallbackLogged) && fallbackLogged.Contains("WrappedSkin") && fallbackLogged.Contains(nestedCache));
 
             // 3. danser-go settings & args + Compact Discord + NVENC fallback
             var opt = new OsuRenderOptions
@@ -305,23 +442,102 @@ namespace Pour
             }).GetAwaiter().GetResult();
             Check("NVENC missing MP4 retries once with CPU libx264", nvAttemptsEmpty == 2 && resAfterEmpty == "cpu-fallback.mp4");
 
-            // Catbox + Litterbox upload & fallback logic
+            // Upload host failover (pomf -> uguu non-video HEAD -> litterbox), progress, cancellation & pre-upload embed guard
             string fakeMp4 = Path.Combine(tmp, "upload-test.mp4");
-            File.WriteAllBytes(fakeMp4, new byte[] { 1, 2, 3, 4 });
-            string catUrl = OsuEngine.UploadVideoAsync(fakeMp4, null, System.Threading.CancellationToken.None,
-                (endpoint, file, fields, prog, ct) => System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/abc123.mp4")).GetAwaiter().GetResult();
-            Check("UploadVideoAsync returns direct Catbox mp4 URL", catUrl == "https://files.catbox.moe/abc123.mp4");
+            File.WriteAllBytes(fakeMp4, new byte[4096]);
+            var uploadHostsSeen = new System.Collections.Generic.List<string>();
+            var headUrlsSeen = new System.Collections.Generic.List<string>();
+            string seenUploadProgress = "";
 
-            string fallbackEndpoint = null;
-            string litUrl = OsuEngine.UploadVideoAsync(fakeMp4, null, System.Threading.CancellationToken.None,
-                (endpoint, file, fields, prog, ct) =>
+            using (var uploadHandler = new MockHttpHandler(req =>
+            {
+                string u = req.RequestUri.ToString();
+                if (req.Method == HttpMethod.Post)
                 {
-                    if (endpoint == OsuEngine.CatboxApiUrl) throw new Exception("Catbox 503");
-                    fallbackEndpoint = endpoint;
-                    return System.Threading.Tasks.Task.FromResult("https://litter.catbox.moe/xyz789.mp4");
-                }).GetAwaiter().GetResult();
-            Check("UploadVideoAsync falls back to Litterbox when Catbox fails",
-                fallbackEndpoint == OsuEngine.LitterboxApiUrl && litUrl == "https://litter.catbox.moe/xyz789.mp4");
+                    uploadHostsSeen.Add(u);
+                    if (u == OsuEngine.PomfUploadUrl)
+                        return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                    if (u == OsuEngine.UguuUploadUrl)
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://uguu.se/notvideo.html\"}]}", Encoding.UTF8, "application/json")
+                        };
+                    if (u == OsuEngine.LitterboxApiUrl)
+                        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("https://litter.catbox.moe/xyz789.mp4", Encoding.UTF8, "text/plain") };
+                }
+                else if (req.Method == HttpMethod.Head)
+                {
+                    headUrlsSeen.Add(u);
+                    if (u == "https://litter.catbox.moe/xyz789.mp4")
+                    {
+                        var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
+                        r.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+                        return r;
+                    }
+                    var htmlResp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
+                    htmlResp.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/html");
+                    return htmlResp;
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }))
+            {
+                string finalUrl = OsuEngine.UploadVideoAsync(fakeMp4, (msg, _) => seenUploadProgress = msg, CancellationToken.None, uploadHandler).GetAwaiter().GetResult();
+                Check("UploadVideoAsync fails over non-mp4/non-video hosts and verifies HEAD Content-Type video/",
+                    finalUrl == "https://litter.catbox.moe/xyz789.mp4"
+                    && uploadHostsSeen.Count == 3
+                    && uploadHostsSeen[0] == OsuEngine.PomfUploadUrl
+                    && uploadHostsSeen[1] == OsuEngine.UguuUploadUrl
+                    && uploadHostsSeen[2] == OsuEngine.LitterboxApiUrl
+                    && headUrlsSeen.Contains("https://litter.catbox.moe/xyz789.mp4")
+                    && seenUploadProgress.StartsWith("Uploading ") && seenUploadProgress.EndsWith("%"));
+            }
+
+            // Cancellation aborts active upload cleanly without failing over
+            var uploadCts = new CancellationTokenSource();
+            uploadCts.Cancel();
+            bool uploadCanceled = false;
+            try
+            {
+                OsuEngine.UploadVideoAsync(fakeMp4, null, uploadCts.Token, new MockHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK))).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) { uploadCanceled = true; }
+            Check("UploadVideoAsync cancellation aborts immediately", uploadCanceled);
+
+            // Pre-upload embed guard (> 25 MB triggers compression args + preserves original MP4)
+            DanserConfig.ComputeUploadBitrates(180.0, (long)(20.5 * 1024 * 1024), out int compV, out int compA);
+            string compArgs = DanserConfig.BuildUploadCompressArgs(@"C:\in.mp4", @"C:\out.mp4", compV, compA);
+            string remuxArgs = DanserConfig.BuildFaststartRemuxArgs(@"C:\in.mp4", @"C:\fast.mp4");
+            Check("Pre-upload compression and faststart args enforce libx264, yuv420p, and +faststart",
+                compV > 120 && compA <= 96
+                && compArgs.Contains("-c:v libx264") && compArgs.Contains("-pix_fmt yuv420p") && compArgs.Contains("-movflags +faststart")
+                && remuxArgs.Contains("-c copy") && remuxArgs.Contains("-movflags +faststart"));
+
+            string bigMp4 = Path.Combine(tmp, "big-26mb.mp4");
+            using (var fs = new FileStream(bigMp4, FileMode.Create, FileAccess.Write)) fs.SetLength(26L * 1024L * 1024L);
+            string compressorSrc = null, compressorDst = null;
+            using (var bigHandler = new MockHttpHandler(req =>
+            {
+                if (req.Method == HttpMethod.Post)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://pomf.lain.la/f/bigslim.mp4\"}]}", Encoding.UTF8, "application/json") };
+                var hr = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
+                hr.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+                return hr;
+            }))
+            {
+                string bigUrl = OsuEngine.UploadVideoAsync(bigMp4, null, CancellationToken.None, bigHandler,
+                    (srcPath, dstPath, ct) =>
+                    {
+                        compressorSrc = srcPath;
+                        compressorDst = dstPath;
+                        File.WriteAllBytes(dstPath, new byte[2048]);
+                        return Task.FromResult(dstPath);
+                    }).GetAwaiter().GetResult();
+                Check("Pre-upload guard re-encodes >25 MB into temp file, deletes temp upload copy, and preserves original MP4",
+                    bigUrl == "https://pomf.lain.la/f/bigslim.mp4"
+                    && compressorSrc == bigMp4
+                    && !string.IsNullOrEmpty(compressorDst) && !File.Exists(compressorDst)
+                    && File.Exists(bigMp4) && new FileInfo(bigMp4).Length == 26L * 1024L * 1024L);
+            }
 
             // Beatmap MD5 lookup, mirror failover (catboy.best -> osu.direct & nerinyan.moe), and cached retry after Beatmap not found
             Check("ParseBeatmapSetId parses top-level and nested JSON",
@@ -426,10 +642,12 @@ namespace Pour
             Check("Downloads top-right folder button hides when sidebar shown and shows when off",
                 !PourPanel.TopHeaderShowsFolderButton(true) && PourPanel.TopHeaderShowsFolderButton(false));
 
+            opt.CleanPlay = true;
             string jsonNvenc = DanserConfig.BuildSettingsJson(opt, true);
             var parsed = MiniJson.ParseObject(jsonNvenc);
             var rec = parsed["Recording"] as System.Collections.Generic.Dictionary<string, object>;
             var x264 = rec["libx264"] as System.Collections.Generic.Dictionary<string, object>;
+            var nvEnc = rec["h264_nvenc"] as System.Collections.Generic.Dictionary<string, object>;
             var aac = rec["aac"] as System.Collections.Generic.Dictionary<string, object>;
             var gen = parsed["General"] as System.Collections.Generic.Dictionary<string, object>;
             var sk = parsed["Skin"] as System.Collections.Generic.Dictionary<string, object>;
@@ -441,15 +659,22 @@ namespace Pour
             var dim = bg["Dim"] as System.Collections.Generic.Dictionary<string, object>;
             var au = parsed["Audio"] as System.Collections.Generic.Dictionary<string, object>;
 
-            Check("danser compact uses 720p60 and 420k/96k",
+            Check("danser compact uses 720p60, yuv420p, faststart, and 780k/96k (<18 MB target)",
                 Convert.ToInt32(rec["FrameWidth"]) == 1280 && Convert.ToInt32(rec["FrameHeight"]) == 720
-                && Equals(x264["Bitrate"], "420k") && Equals(aac["Bitrate"], "96k"));
+                && Equals(rec["PixelFormat"], "yuv420p")
+                && Equals(x264["Bitrate"], "780k") && Equals(aac["Bitrate"], "96k")
+                && (x264["AdditionalOptions"] + "").Contains("-pix_fmt yuv420p")
+                && (x264["AdditionalOptions"] + "").Contains("-movflags +faststart")
+                && (nvEnc["AdditionalOptions"] + "").Contains("-pix_fmt yuv420p")
+                && (nvEnc["AdditionalOptions"] + "").Contains("-movflags +faststart"));
             Check("danser encoder NVENC when available", Equals(rec["Encoder"], "h264_nvenc"));
-            Check("danser paths/skin/dim/volume/toggles",
+            Check("danser paths/skin/dim/volume/toggles + CleanPlay audio overrides",
                 Equals(gen["OsuSongsDir"], OsuPaths.StableSongsDir(stableRoot))
                 && Equals(sk["CurrentSkin"], "WhiteCat")
                 && Math.Abs(Convert.ToDouble(dim["Normal"]) - 0.85) < 0.01
                 && Math.Abs(Convert.ToDouble(au["GeneralVolume"]) - 0.65) < 0.01
+                && Equals(au["IgnoreBeatmapSamples"], true)
+                && Equals(au["IgnoreBeatmapSampleVolume"], true)
                 && Equals(pp["Show"], true) && Equals(hit["Show"], false) && Equals(bg["LoadStoryboards"], true));
 
             Check("NVENC error detection and libx264 fallback",
@@ -460,8 +685,15 @@ namespace Pour
 
             string jsonCpu = DanserConfig.BuildSettingsJson(new OsuRenderOptions { Quality = OsuQuality.P1080_60, OutputDir = tmp }, false);
             var recCpu = MiniJson.ParseObject(jsonCpu)["Recording"] as System.Collections.Generic.Dictionary<string, object>;
-            Check("danser 1080p60 fallback uses libx264",
-                Convert.ToInt32(recCpu["FrameWidth"]) == 1920 && Convert.ToInt32(recCpu["FrameHeight"]) == 1080 && Equals(recCpu["Encoder"], "libx264"));
+            var x264Cpu = recCpu["libx264"] as System.Collections.Generic.Dictionary<string, object>;
+            var nvCpu = recCpu["h264_nvenc"] as System.Collections.Generic.Dictionary<string, object>;
+            Check("danser 1080p60 uses yuv420p, faststart, CRF 23 fast / CQ 24 p4",
+                Convert.ToInt32(recCpu["FrameWidth"]) == 1920 && Convert.ToInt32(recCpu["FrameHeight"]) == 1080
+                && Equals(recCpu["Encoder"], "libx264")
+                && Equals(recCpu["PixelFormat"], "yuv420p")
+                && Convert.ToInt32(x264Cpu["CRF"]) == 23 && Equals(x264Cpu["Preset"], "fast")
+                && Convert.ToInt32(nvCpu["CQ"]) == 24 && Equals(nvCpu["Preset"], "p4")
+                && (x264Cpu["AdditionalOptions"] + "").Contains("-movflags +faststart"));
 
             Check("MP4 free path", Path.GetFileName(DanserConfig.FreeMp4Path(tmp, "Play")) == "Play.mp4");
             File.WriteAllText(Path.Combine(tmp, "Play.mp4"), "x");
@@ -490,6 +722,7 @@ namespace Pour
                 OsuPp = false,
                 OsuHitError = true,
                 OsuStoryboard = true,
+                OsuCleanPlay = true,
                 OsuVolume = 55
             };
             custom.Save(ini);
@@ -499,7 +732,7 @@ namespace Pour
                 && loaded.NavExpanded && loaded.HasWindowPos && loaded.WindowX == 180 && loaded.WindowY == 240
                 && loaded.OsuSource == "both" && loaded.OsuStableDir == stableRoot && loaded.OsuLazerDir == lazerRoot
                 && loaded.OsuSkin == "WhiteCat" && loaded.OsuQuality == "compact"
-                && loaded.OsuDim == 90 && !loaded.OsuPp && loaded.OsuHitError && loaded.OsuStoryboard && loaded.OsuVolume == 55);
+                && loaded.OsuDim == 90 && !loaded.OsuPp && loaded.OsuHitError && loaded.OsuStoryboard && loaded.OsuCleanPlay && loaded.OsuVolume == 55);
 
             // Window position clamping inside monitor working area
             var wa = new Rectangle(0, 0, 1920, 1040);
@@ -617,41 +850,51 @@ namespace Pour
             Check("Render & open finishes and clears flag", p.FinishRenderIntentForTest() && !p.OsuOpenWhenDoneForTest);
 
             // Post Render & open: Copy link uploads once, caches URL, second click copies cached URL without re-uploading
-            string testRendered = Path.Combine(dir, "mock-render.mp4");
+            string testRendered = Path.Combine(dir, "Very Long Beatmap Artist Name - Extremely Long Song Title [Another Super Long Difficulty Name] (2026-12-01).mp4");
             File.WriteAllBytes(testRendered, new byte[] { 0, 1, 2, 3 });
             p.SetFinishedRenderForTest(testRendered, null);
             SavePage(p, Path.Combine(dir, "osu-open-done.png"), NavPage.Osu);
             int uploadCalls = 0;
             string clip1 = null, clip2 = null;
-            string link1 = p.CopyOrUploadLinkAsync(
-                (endpoint, file, fields, prog, ct) =>
+            using (var mockLinkHandler = new MockHttpHandler(req =>
+            {
+                if (req.Method == HttpMethod.Post)
                 {
                     uploadCalls++;
-                    return System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/cached1.mp4");
-                },
-                txt => { clip1 = txt; return true; },
-                CancellationToken.None).GetAwaiter().GetResult();
-            string link2 = p.CopyOrUploadLinkAsync(
-                (endpoint, file, fields, prog, ct) =>
-                {
-                    uploadCalls++;
-                    return System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/should-not-upload-twice.mp4");
-                },
-                txt => { clip2 = txt; return true; },
-                CancellationToken.None).GetAwaiter().GetResult();
-            Check("Copy link uploads once after Render & open and reuses cached URL on repeat clicks",
-                uploadCalls == 1 && link1 == "https://files.catbox.moe/cached1.mp4"
-                && link2 == link1 && clip1 == link1 && clip2 == link1
-                && p.OsuUploadedUrlForTest == link1);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://pomf.lain.la/f/cached1.mp4\"}]}", Encoding.UTF8, "application/json")
+                    };
+                }
+                var hr = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
+                hr.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+                return hr;
+            }))
+            {
+                string link1 = WaitTask(p.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip1 = txt; return true; }, CancellationToken.None));
+                string link2 = WaitTask(p.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip2 = txt; return true; }, CancellationToken.None));
+                Check("Copy link uploads once after Render & open and reuses cached URL on repeat clicks",
+                    uploadCalls == 1 && link1 == "https://pomf.lain.la/f/cached1.mp4"
+                    && link2 == link1 && clip1 == link1 && clip2 == link1
+                    && p.OsuUploadedUrlForTest == link1);
+            }
 
-            // Render as link flow: render -> upload -> clipboard link + UI finish state
+            // Render as link flow: render -> upload -> HEAD verify -> clipboard link + UI finish state
             string clipboardLink = null;
-            p.RunRenderAsLinkForTestAsync(testRendered,
-                (endpoint, file, fields, prog, ct) => System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/test99.mp4"),
-                copied => clipboardLink = copied).GetAwaiter().GetResult();
+            using (var mockRenderLinkHandler = new MockHttpHandler(req =>
+            {
+                if (req.Method == HttpMethod.Post)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://pomf.lain.la/f/test99.mp4\"}]}", Encoding.UTF8, "application/json") };
+                var hr = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
+                hr.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+                return hr;
+            }))
+            {
+                WaitTask(p.RunRenderAsLinkForTestAsync(testRendered, mockRenderLinkHandler, copied => clipboardLink = copied));
+            }
             Check("Render as link sets link status and copies URL",
-                clipboardLink == "https://files.catbox.moe/test99.mp4"
-                && p.OsuUploadedUrlForTest == "https://files.catbox.moe/test99.mp4"
+                clipboardLink == "https://pomf.lain.la/f/test99.mp4"
+                && p.OsuUploadedUrlForTest == "https://pomf.lain.la/f/test99.mp4"
                 && p.OsuStatusForTest.StartsWith("Link copied"));
             SavePage(p, Path.Combine(dir, "osu-link-done.png"), NavPage.Osu);
 
@@ -711,6 +954,18 @@ namespace Pour
             app.RefreshAppearance();
             Check("turning osu! Mode off hides sidebar and restores terracotta",
                 p.NavWForTest == 0 && p.Width == Sc(412) && Theme.Accent.ToArgb() == Theme.DefaultAccent.ToArgb());
+        }
+
+        static T WaitTask<T>(Task<T> task)
+        {
+            while (!task.IsCompleted) { Application.DoEvents(); Thread.Sleep(5); }
+            return task.GetAwaiter().GetResult();
+        }
+
+        static void WaitTask(Task task)
+        {
+            while (!task.IsCompleted) { Application.DoEvents(); Thread.Sleep(5); }
+            task.GetAwaiter().GetResult();
         }
 
         static bool TestFindMp4InVideos(string tmp)

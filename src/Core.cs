@@ -72,6 +72,7 @@ namespace Pour
         public bool OsuPp = true;
         public bool OsuHitError = true;
         public bool OsuStoryboard = false;
+        public bool OsuCleanPlay = false;
         public int OsuVolume = 80;
 
         public DateTime LastUpdate = DateTime.MinValue;
@@ -121,6 +122,7 @@ namespace Pour
                         case "osupp": s.OsuPp = v == "1"; break;
                         case "osuhiterror": s.OsuHitError = v == "1"; break;
                         case "osustoryboard": s.OsuStoryboard = v == "1"; break;
+                        case "osucleanplay": s.OsuCleanPlay = v == "1"; break;
                         case "osuvolume": if (int.TryParse(v, out int vol)) s.OsuVolume = Math.Max(0, Math.Min(100, vol)); break;
                         case "lastupdate": if (long.TryParse(v, out long t)) s.LastUpdate = new DateTime(t); break;
                     }
@@ -151,7 +153,7 @@ namespace Pour
                     "osustabledir=" + OsuStableDir, "osulazerdir=" + OsuLazerDir,
                     "osuskin=" + OsuSkin, "osuquality=" + OsuQuality,
                     "osudim=" + OsuDim, "osupp=" + B(OsuPp), "osuhiterror=" + B(OsuHitError),
-                    "osustoryboard=" + B(OsuStoryboard), "osuvolume=" + OsuVolume
+                    "osustoryboard=" + B(OsuStoryboard), "osucleanplay=" + B(OsuCleanPlay), "osuvolume=" + OsuVolume
                 }), Encoding.UTF8);
             }
             catch { }

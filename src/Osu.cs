@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -18,6 +19,21 @@ namespace Pour
 {
     enum OsuSource { Stable, Lazer, Both }
     enum OsuQuality { P1080_60, P720_60, CompactDiscord }
+
+    sealed class CuratedSkin
+    {
+        public readonly string Name;
+        public readonly string SearchQuery;
+        public CuratedSkin(string name, string searchQuery) { Name = name; SearchQuery = searchQuery; }
+    }
+
+    sealed class SkinMenuItem
+    {
+        public string Name;
+        public bool NeedsInstall;
+        public bool SeparatorBefore;
+        public CuratedSkin Curated;
+    }
 
     // ---------------------------------------------------------------- .osr binary header parser (zero dependencies)
     sealed class OsuReplay
@@ -447,6 +463,113 @@ namespace Pour
             return bestPath;
         }
 
+        public static readonly CuratedSkin[] CuratedSkins =
+        {
+            new CuratedSkin("owoTuna v1.4 Selyu", "owoTuna"),
+            new CuratedSkin("FlyingTuna", "FlyingTuna"),
+            new CuratedSkin("WhiteCat 2.1", "WhiteCat 2.1"),
+            new CuratedSkin("Rafis HDDT", "Rafis"),
+            new CuratedSkin("Aristia", "Aristia")
+        };
+
+        public const string CleanTempSkinName = "_pour_clean_temp";
+
+        public static readonly string[] CleanMuteSoundNames =
+        {
+            "combobreak", "failsound", "sectionfail", "sectionpass",
+            "normal-sliderslide", "normal-slidertick", "normal-sliderwhistle",
+            "soft-sliderslide", "soft-slidertick", "soft-sliderwhistle",
+            "drum-sliderslide", "drum-slidertick", "drum-sliderwhistle",
+            "spinnerspin", "spinnerbonus"
+        };
+
+        public static readonly string[] CleanHideJudgementNames =
+        {
+            "hit50", "hit50@2x", "hit100", "hit100@2x",
+            "hit100k", "hit100k@2x", "hit0", "hit0@2x"
+        };
+
+        static readonly HashSet<string> CleanMuteSoundSet = new HashSet<string>(CleanMuteSoundNames, StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> CleanAudioExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".wav", ".mp3", ".ogg" };
+        static readonly HashSet<string> CleanImageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg" };
+        static readonly Regex CleanJudgementFileRx = new Regex(@"^hit(?:50|100k?|0)(?:-\d+)?(?:@2x)?$", RegexOptions.IgnoreCase);
+
+        // Valid 44-byte silent PCM WAV (44100 Hz, 16-bit mono, 0 sample bytes)
+        public static readonly byte[] SilentWav44 = BuildSilentWav44();
+        // Valid 1x1 transparent RGBA PNG
+        public static readonly byte[] TransparentPng1x1 = BuildTransparent1x1Png();
+
+        static byte[] BuildSilentWav44()
+        {
+            using (var ms = new MemoryStream(44))
+            using (var w = new BinaryWriter(ms))
+            {
+                w.Write(Encoding.ASCII.GetBytes("RIFF"));
+                w.Write(36);
+                w.Write(Encoding.ASCII.GetBytes("WAVE"));
+                w.Write(Encoding.ASCII.GetBytes("fmt "));
+                w.Write(16);
+                w.Write((ushort)1);     // PCM
+                w.Write((ushort)1);     // mono
+                w.Write(44100);         // sample rate
+                w.Write(88200);         // byte rate
+                w.Write((ushort)2);     // block align
+                w.Write((ushort)16);    // bits per sample
+                w.Write(Encoding.ASCII.GetBytes("data"));
+                w.Write(0);             // 0 sample bytes
+                w.Flush();
+                return ms.ToArray();
+            }
+        }
+
+        static byte[] BuildTransparent1x1Png()
+        {
+            byte[] ihdr = { 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0 };
+            // zlib stored block wrapping 1 scanline: filter byte 0 + RGBA(0,0,0,0) + Adler32(1,6) = 0x00060001
+            byte[] idat = { 0x78, 0x01, 0x01, 0x05, 0x00, 0xFA, 0xFF, 0, 0, 0, 0, 0, 0x00, 0x06, 0x00, 0x01 };
+            using (var ms = new MemoryStream())
+            {
+                ms.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, 0, 8);
+                WritePngChunk(ms, "IHDR", ihdr);
+                WritePngChunk(ms, "IDAT", idat);
+                WritePngChunk(ms, "IEND", new byte[0]);
+                return ms.ToArray();
+            }
+        }
+
+        static void WritePngChunk(Stream dst, string type, byte[] data)
+        {
+            byte[] t = Encoding.ASCII.GetBytes(type);
+            WriteBeUInt32(dst, (uint)data.Length);
+            dst.Write(t, 0, 4);
+            if (data.Length > 0) dst.Write(data, 0, data.Length);
+            uint crc = 0xFFFFFFFFu;
+            foreach (byte b in t) crc = StepCrc32(crc, b);
+            foreach (byte b in data) crc = StepCrc32(crc, b);
+            WriteBeUInt32(dst, crc ^ 0xFFFFFFFFu);
+        }
+
+        static uint StepCrc32(uint crc, byte b)
+        {
+            crc ^= b;
+            for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+            return crc;
+        }
+
+        static void WriteBeUInt32(Stream dst, uint v)
+        {
+            dst.WriteByte((byte)(v >> 24));
+            dst.WriteByte((byte)((v >> 16) & 0xFF));
+            dst.WriteByte((byte)((v >> 8) & 0xFF));
+            dst.WriteByte((byte)(v & 0xFF));
+        }
+
+        public static CuratedSkin FindCuratedSkin(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            return CuratedSkins.FirstOrDefault(s => s.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
         static readonly HashSet<string> SkinAssetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             { ".png", ".jpg", ".wav", ".ogg", ".mp3" };
 
@@ -468,9 +591,34 @@ namespace Pour
             catch { return false; }
         }
 
-        public static List<string> ListSkins(string stableRoot, string cachedSkinsDir = null)
+        static IEnumerable<string> EnumerateLazerExportDirs(string lazerRoot)
+        {
+            if (string.IsNullOrWhiteSpace(lazerRoot)) yield break;
+            string exp = LazerExportsDir(lazerRoot);
+            if (!string.IsNullOrWhiteSpace(exp) && Directory.Exists(exp)) yield return exp;
+            if (Directory.Exists(lazerRoot) && !string.Equals(exp, lazerRoot, StringComparison.OrdinalIgnoreCase))
+                yield return lazerRoot;
+        }
+
+        public static List<string> ListSkins(string stableRoot, string cachedSkinsDir = null, string lazerRoot = null)
         {
             var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void ScanOskFiles(string dir)
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+                try
+                {
+                    foreach (var osk in Directory.EnumerateFiles(dir, "*.osk", SearchOption.TopDirectoryOnly))
+                    {
+                        string name = Path.GetFileNameWithoutExtension(osk);
+                        if (!string.IsNullOrWhiteSpace(name) && !name.StartsWith(".") && !name.StartsWith("_")
+                            && !name.Equals("Default", StringComparison.OrdinalIgnoreCase))
+                            found.Add(name);
+                    }
+                }
+                catch { }
+            }
 
             void ScanDir(string dir)
             {
@@ -484,29 +632,68 @@ namespace Pour
                             || name.Equals("Default", StringComparison.OrdinalIgnoreCase)) continue;
                         if (IsValidSkinDir(sub)) found.Add(name);
                     }
-                    foreach (var osk in Directory.EnumerateFiles(dir, "*.osk", SearchOption.TopDirectoryOnly))
-                    {
-                        string name = Path.GetFileNameWithoutExtension(osk);
-                        if (!string.IsNullOrWhiteSpace(name) && !name.StartsWith(".")
-                            && !name.Equals("Default", StringComparison.OrdinalIgnoreCase))
-                            found.Add(name);
-                    }
+                    ScanOskFiles(dir);
                 }
                 catch { }
             }
 
             ScanDir(StableSkinsDir(stableRoot));
             if (!string.IsNullOrWhiteSpace(cachedSkinsDir)) ScanDir(cachedSkinsDir);
+            foreach (var lDir in EnumerateLazerExportDirs(lazerRoot)) ScanOskFiles(lDir);
 
             var skins = new List<string> { "Default" };
             skins.AddRange(found.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
             return skins;
         }
 
-        public static string FindOskForSkin(string skinName, string stableRoot, string cachedSkinsDir)
+        public static List<Tuple<CuratedSkin, bool>> GetCuratedSkinsState(string stableRoot, string cachedSkinsDir, string lazerRoot = null)
+        {
+            var installed = new HashSet<string>(ListSkins(stableRoot, cachedSkinsDir, lazerRoot), StringComparer.OrdinalIgnoreCase);
+            return CuratedSkins.Select(c => Tuple.Create(c, installed.Contains(c.Name))).ToList();
+        }
+
+        public static List<SkinMenuItem> BuildSkinMenuItems(string stableRoot, string cachedSkinsDir, string lazerRoot = null)
+        {
+            var local = ListSkins(stableRoot, cachedSkinsDir, lazerRoot);
+            var localSet = new HashSet<string>(local, StringComparer.OrdinalIgnoreCase);
+            var items = new List<SkinMenuItem>(local.Count + CuratedSkins.Length);
+
+            foreach (var name in local)
+            {
+                items.Add(new SkinMenuItem
+                {
+                    Name = name,
+                    NeedsInstall = false,
+                    Curated = FindCuratedSkin(name)
+                });
+            }
+
+            bool firstCurated = true;
+            foreach (var c in CuratedSkins)
+            {
+                if (localSet.Contains(c.Name)) continue;
+                items.Add(new SkinMenuItem
+                {
+                    Name = c.Name,
+                    NeedsInstall = true,
+                    SeparatorBefore = firstCurated,
+                    Curated = c
+                });
+                firstCurated = false;
+            }
+            return items;
+        }
+
+        public static string FindOskForSkin(string skinName, string stableRoot, string cachedSkinsDir, string lazerRoot = null)
         {
             if (string.IsNullOrWhiteSpace(skinName) || skinName.Equals("Default", StringComparison.OrdinalIgnoreCase)) return null;
-            foreach (var dir in new[] { cachedSkinsDir, StableSkinsDir(stableRoot) })
+            var dirs = new List<string>();
+            if (!string.IsNullOrWhiteSpace(cachedSkinsDir)) dirs.Add(cachedSkinsDir);
+            string stableSkins = StableSkinsDir(stableRoot);
+            if (!string.IsNullOrWhiteSpace(stableSkins)) dirs.Add(stableSkins);
+            dirs.AddRange(EnumerateLazerExportDirs(lazerRoot));
+
+            foreach (var dir in dirs)
             {
                 if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
                 try
@@ -520,41 +707,203 @@ namespace Pour
             return null;
         }
 
-        public static string EnsureSkinExtracted(string skinName, string stableRoot, string cachedSkinsDir)
+        public static string FindSkinDir(string skinName, string stableRoot, string cachedSkinsDir)
         {
             if (string.IsNullOrWhiteSpace(skinName) || skinName.Equals("Default", StringComparison.OrdinalIgnoreCase)) return null;
             if (!string.IsNullOrWhiteSpace(cachedSkinsDir))
             {
-                string cached = Path.Combine(cachedSkinsDir, skinName);
-                if (IsValidSkinDir(cached)) return cached;
+                string cached = FindExactSkinFolder(cachedSkinsDir, skinName);
+                if (cached != null && IsValidSkinDir(cached)) return cached;
             }
             string stableSkins = StableSkinsDir(stableRoot);
             if (!string.IsNullOrWhiteSpace(stableSkins))
             {
-                string stableDir = Path.Combine(stableSkins, skinName);
-                if (IsValidSkinDir(stableDir)) return stableDir;
+                string stableDir = FindExactSkinFolder(stableSkins, skinName);
+                if (stableDir != null && IsValidSkinDir(stableDir)) return stableDir;
             }
-            string osk = FindOskForSkin(skinName, stableRoot, cachedSkinsDir);
-            if (osk != null && !string.IsNullOrWhiteSpace(cachedSkinsDir))
-                return ImportOskSkin(osk, cachedSkinsDir);
             return null;
         }
 
-        public static string ImportOskSkin(string oskPath, string cachedSkinsDir)
+        static string FindExactSkinFolder(string parentDir, string skinName)
+        {
+            if (string.IsNullOrWhiteSpace(parentDir) || !Directory.Exists(parentDir)) return null;
+            string direct = Path.Combine(parentDir, skinName);
+            if (Directory.Exists(direct))
+            {
+                try
+                {
+                    var match = Directory.EnumerateDirectories(parentDir)
+                        .FirstOrDefault(d => Path.GetFileName(d).Equals(skinName, StringComparison.OrdinalIgnoreCase));
+                    return match ?? direct;
+                }
+                catch { return direct; }
+            }
+            return null;
+        }
+
+        public static bool HasRootSkinFiles(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
+            try
+            {
+                return Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly).Any(f =>
+                {
+                    string n = Path.GetFileName(f);
+                    if (n.Equals("skin.ini", StringComparison.OrdinalIgnoreCase)) return true;
+                    string ext = Path.GetExtension(n);
+                    return ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
+                });
+            }
+            catch { return false; }
+        }
+
+        public static bool FlattenSkinDirectoryIfNested(string skinDir)
+        {
+            if (string.IsNullOrWhiteSpace(skinDir) || !Directory.Exists(skinDir)) return false;
+            bool flattened = false;
+            for (int depth = 0; depth < 4; depth++)
+            {
+                if (HasRootSkinFiles(skinDir)) break;
+                List<string> subs;
+                try
+                {
+                    subs = Directory.EnumerateDirectories(skinDir)
+                        .Where(d =>
+                        {
+                            string name = Path.GetFileName(d);
+                            return !name.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase)
+                                && !name.StartsWith(".", StringComparison.Ordinal)
+                                && !name.StartsWith("_flat_", StringComparison.OrdinalIgnoreCase);
+                        })
+                        .ToList();
+                }
+                catch { break; }
+
+                string nested = null;
+                if (subs.Count == 1 && IsValidSkinDir(subs[0])) nested = subs[0];
+                else
+                {
+                    var validSubs = subs.Where(IsValidSkinDir).ToList();
+                    if (validSubs.Count == 1) nested = validSubs[0];
+                }
+                if (nested == null) break;
+
+                string tmpStage = Path.Combine(skinDir, "_flat_" + Guid.NewGuid().ToString("N"));
+                Directory.Move(nested, tmpStage);
+                try
+                {
+                    foreach (var d in Directory.EnumerateDirectories(tmpStage))
+                    {
+                        string dstD = Path.Combine(skinDir, Path.GetFileName(d));
+                        if (!Directory.Exists(dstD)) Directory.Move(d, dstD);
+                        else
+                        {
+                            CopyDirectoryContents(d, dstD);
+                            try { Directory.Delete(d, true); } catch { }
+                        }
+                    }
+                    foreach (var f in Directory.EnumerateFiles(tmpStage))
+                    {
+                        string dstF = Path.Combine(skinDir, Path.GetFileName(f));
+                        if (File.Exists(dstF)) File.Delete(dstF);
+                        File.Move(f, dstF);
+                    }
+                    flattened = true;
+                }
+                finally
+                {
+                    try { if (Directory.Exists(tmpStage)) Directory.Delete(tmpStage, true); } catch { }
+                }
+            }
+            return flattened;
+        }
+
+        public static string EnsureSkinExtracted(string skinName, string stableRoot, string cachedSkinsDir, string lazerRoot = null)
+        {
+            if (string.IsNullOrWhiteSpace(skinName) || skinName.Equals("Default", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.IsNullOrWhiteSpace(cachedSkinsDir))
+            {
+                string cached = FindExactSkinFolder(cachedSkinsDir, skinName);
+                if (cached != null && IsValidSkinDir(cached))
+                {
+                    FlattenSkinDirectoryIfNested(cached);
+                    return cached;
+                }
+            }
+            string existing = FindSkinDir(skinName, stableRoot, cachedSkinsDir);
+            if (existing != null) return existing;
+            string osk = FindOskForSkin(skinName, stableRoot, cachedSkinsDir, lazerRoot);
+            if (osk != null && !string.IsNullOrWhiteSpace(cachedSkinsDir))
+            {
+                string importedName = ImportOskSkin(osk, cachedSkinsDir, skinName);
+                return Path.Combine(cachedSkinsDir, importedName);
+            }
+            return null;
+        }
+
+        public static void ResolveRenderSkin(
+            string selectedSkin,
+            string stableOverride,
+            string cachedSkinsDir,
+            string lazerOverride,
+            bool cleanPlay,
+            out string skinsParentDir,
+            out string skinFolderName)
+        {
+            string stableRoot = DetectStableRoot(stableOverride);
+            string lazerRoot = DetectLazerRoot(lazerOverride);
+            string foundSkinDir = EnsureSkinExtracted(selectedSkin, stableRoot, cachedSkinsDir, lazerRoot);
+            if (!string.IsNullOrWhiteSpace(foundSkinDir) && !string.IsNullOrWhiteSpace(cachedSkinsDir))
+            {
+                string normFound = Path.GetFullPath(foundSkinDir).TrimEnd('\\', '/');
+                string normCache = Path.GetFullPath(cachedSkinsDir).TrimEnd('\\', '/');
+                if (normFound.StartsWith(normCache + "\\", StringComparison.OrdinalIgnoreCase))
+                    FlattenSkinDirectoryIfNested(foundSkinDir);
+            }
+
+            if (cleanPlay)
+            {
+                string cleanDir = Path.Combine(cachedSkinsDir, CleanTempSkinName);
+                PrepareCleanPlaySkin(foundSkinDir, cleanDir);
+                skinsParentDir = Path.GetDirectoryName(cleanDir);
+                skinFolderName = Path.GetFileName(cleanDir);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(foundSkinDir) && Directory.Exists(foundSkinDir))
+            {
+                skinsParentDir = Path.GetDirectoryName(foundSkinDir);
+                skinFolderName = Path.GetFileName(foundSkinDir);
+                return;
+            }
+
+            skinsParentDir = ResolveSkinsDir(stableOverride) ?? cachedSkinsDir;
+            skinFolderName = "default";
+        }
+
+        public static string ImportOskSkin(string oskPath, string cachedSkinsDir, string targetSkinName = null)
         {
             if (string.IsNullOrWhiteSpace(oskPath) || !File.Exists(oskPath))
                 throw new FileNotFoundException("Skin archive (.osk) not found.", oskPath);
             if (string.IsNullOrWhiteSpace(cachedSkinsDir))
                 throw new ArgumentException("Target skins directory is missing.");
 
-            string rawName = Path.GetFileNameWithoutExtension(oskPath) ?? "ImportedSkin";
+            string rawName = !string.IsNullOrWhiteSpace(targetSkinName)
+                ? targetSkinName
+                : (Path.GetFileNameWithoutExtension(oskPath) ?? "ImportedSkin");
             foreach (char c in Path.GetInvalidFileNameChars()) rawName = rawName.Replace(c, '_');
             string skinName = rawName.Trim();
             if (skinName.Length == 0 || skinName.Equals("Default", StringComparison.OrdinalIgnoreCase))
                 skinName = "ImportedSkin";
 
             string destDir = Path.Combine(cachedSkinsDir, skinName);
-            if (IsValidSkinDir(destDir)) return skinName;
+            if (IsValidSkinDir(destDir))
+            {
+                FlattenSkinDirectoryIfNested(destDir);
+                return skinName;
+            }
 
             Directory.CreateDirectory(cachedSkinsDir);
             string tempZip = Path.Combine(cachedSkinsDir, "_skin_" + Guid.NewGuid().ToString("N") + ".zip");
@@ -576,41 +925,82 @@ namespace Pour
                 if (!IsValidSkinDir(stageDir))
                     throw new Exception("Archive does not look like an osu! skin.");
 
-                // Unwrap single enclosing folder if .osk packed everything inside one root folder
-                string contentRoot = stageDir;
-                if (!Directory.EnumerateFiles(stageDir, "*", SearchOption.TopDirectoryOnly).Any(IsSkinAssetFile))
-                {
-                    var subs = Directory.EnumerateDirectories(stageDir).ToList();
-                    if (subs.Count == 1 && IsValidSkinDir(subs[0])) contentRoot = subs[0];
-                }
+                FlattenSkinDirectoryIfNested(stageDir);
 
                 if (Directory.Exists(destDir)) try { Directory.Delete(destDir, true); } catch { }
                 try
                 {
-                    Directory.Move(contentRoot, destDir);
+                    Directory.Move(stageDir, destDir);
                 }
                 catch
                 {
-                    Directory.CreateDirectory(destDir);
-                    foreach (var d in Directory.EnumerateDirectories(contentRoot, "*", SearchOption.AllDirectories))
-                    {
-                        string rel = d.Substring(contentRoot.Length).TrimStart('\\', '/');
-                        Directory.CreateDirectory(Path.Combine(destDir, rel));
-                    }
-                    foreach (var f in Directory.EnumerateFiles(contentRoot, "*", SearchOption.AllDirectories))
-                    {
-                        string rel = f.Substring(contentRoot.Length).TrimStart('\\', '/');
-                        string dst = Path.Combine(destDir, rel);
-                        Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                        File.Copy(f, dst, true);
-                    }
+                    CopyDirectoryContents(stageDir, destDir);
                 }
+                FlattenSkinDirectoryIfNested(destDir);
                 return skinName;
             }
             finally
             {
                 try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
                 try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+            }
+        }
+
+        public static void PrepareCleanPlaySkin(string sourceSkinDir, string cleanTargetDir)
+        {
+            if (string.IsNullOrWhiteSpace(cleanTargetDir))
+                throw new ArgumentException("Clean play skin target directory is missing.");
+
+            if (Directory.Exists(cleanTargetDir))
+                try { Directory.Delete(cleanTargetDir, true); } catch { }
+            Directory.CreateDirectory(cleanTargetDir);
+
+            if (!string.IsNullOrWhiteSpace(sourceSkinDir) && Directory.Exists(sourceSkinDir))
+                CopyDirectoryContents(sourceSkinDir, cleanTargetDir);
+
+            // Remove any conflicting sound or judgement assets (including .mp3/.ogg and animated frames like hit50-0.png)
+            foreach (var f in Directory.EnumerateFiles(cleanTargetDir, "*", SearchOption.AllDirectories).ToList())
+            {
+                string ext = Path.GetExtension(f);
+                string stem = Path.GetFileNameWithoutExtension(f);
+                if (CleanAudioExts.Contains(ext) && CleanMuteSoundSet.Contains(stem))
+                {
+                    try { File.Delete(f); } catch { }
+                    continue;
+                }
+                if (CleanImageExts.Contains(ext) && CleanJudgementFileRx.IsMatch(stem))
+                {
+                    try { File.Delete(f); } catch { }
+                }
+            }
+
+            foreach (var name in CleanMuteSoundNames)
+                File.WriteAllBytes(Path.Combine(cleanTargetDir, name + ".wav"), SilentWav44);
+
+            foreach (var name in CleanHideJudgementNames)
+                File.WriteAllBytes(Path.Combine(cleanTargetDir, name + ".png"), TransparentPng1x1);
+        }
+
+        public static void CleanupCleanTempSkin(string cleanTargetDir)
+        {
+            if (string.IsNullOrWhiteSpace(cleanTargetDir)) return;
+            try { if (Directory.Exists(cleanTargetDir)) Directory.Delete(cleanTargetDir, true); } catch { }
+        }
+
+        static void CopyDirectoryContents(string srcDir, string dstDir)
+        {
+            Directory.CreateDirectory(dstDir);
+            foreach (var d in Directory.EnumerateDirectories(srcDir, "*", SearchOption.AllDirectories))
+            {
+                string rel = d.Substring(srcDir.Length).TrimStart('\\', '/');
+                if (rel.Length > 0) Directory.CreateDirectory(Path.Combine(dstDir, rel));
+            }
+            foreach (var f in Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories))
+            {
+                string rel = f.Substring(srcDir.Length).TrimStart('\\', '/');
+                string dst = Path.Combine(dstDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                File.Copy(f, dst, true);
             }
         }
 
@@ -634,12 +1024,17 @@ namespace Pour
     // ---------------------------------------------------------------- minimal zero-dependency JSON parser/writer
     static class MiniJson
     {
-        public static Dictionary<string, object> ParseObject(string json)
+        public static object ParseValue(string json)
         {
-            if (string.IsNullOrWhiteSpace(json)) return new Dictionary<string, object>();
+            if (string.IsNullOrWhiteSpace(json)) return null;
             int i = 0;
             SkipWs(json, ref i);
-            return ReadValue(json, ref i) as Dictionary<string, object> ?? new Dictionary<string, object>();
+            return ReadValue(json, ref i);
+        }
+
+        public static Dictionary<string, object> ParseObject(string json)
+        {
+            return ParseValue(json) as Dictionary<string, object> ?? new Dictionary<string, object>();
         }
 
         public static Dictionary<string, object> EnsureObj(Dictionary<string, object> parent, string key)
@@ -834,6 +1229,7 @@ namespace Pour
         public bool PpCounter = true;
         public bool HitError = true;
         public bool Storyboard = false;
+        public bool CleanPlay = false;
         public int Volume = 80;
         public string OutputDir;
         public string OutputName;
@@ -861,6 +1257,11 @@ namespace Pour
             audio["GeneralVolume"] = Math.Round(vol, 2);
             audio["MusicVolume"] = 1.0;
             audio["SampleVolume"] = 1.0;
+            if (opt.CleanPlay)
+            {
+                audio["IgnoreBeatmapSamples"] = true;
+                audio["IgnoreBeatmapSampleVolume"] = true;
+            }
 
             var skin = MiniJson.EnsureObj(root, "Skin");
             skin["CurrentSkin"] = string.IsNullOrWhiteSpace(opt.Skin) || opt.Skin.Equals("Default", StringComparison.OrdinalIgnoreCase) ? "default" : opt.Skin;
@@ -900,42 +1301,58 @@ namespace Pour
             var x264 = MiniJson.EnsureObj(rec, "libx264");
             if (compact)
             {
-                // Tuned so typical 1.5-2.5 min plays stay under Discord's 10 MB upload cap
+                // Tuned so typical ~2.5 min plays stay under ~18 MB (Discord's 20 MB limit) with clean 720p60 quality
                 x264["RateControl"] = "vbr";
-                x264["Bitrate"] = "420k";
-                x264["Preset"] = "medium";
+                x264["Bitrate"] = "780k";
+                x264["Preset"] = "fast";
                 x264["Profile"] = "high";
-                x264["AdditionalOptions"] = "-maxrate 480k -bufsize 840k";
+                x264["AdditionalOptions"] = "-maxrate 860k -bufsize 1560k -pix_fmt yuv420p -movflags +faststart";
             }
             else
             {
                 x264["RateControl"] = "crf";
-                x264["CRF"] = opt.Quality == OsuQuality.P720_60 ? 21 : 19;
-                x264["Preset"] = "medium";
+                x264["CRF"] = 23;
+                x264["Preset"] = "fast";
                 x264["Profile"] = "high";
-                x264["AdditionalOptions"] = "";
+                x264["AdditionalOptions"] = "-pix_fmt yuv420p -movflags +faststart";
             }
 
             var nvenc = MiniJson.EnsureObj(rec, "h264_nvenc");
             if (compact)
             {
                 nvenc["RateControl"] = "vbr";
-                nvenc["Bitrate"] = "420k";
-                nvenc["Preset"] = "p5";
+                nvenc["Bitrate"] = "780k";
+                nvenc["Preset"] = "p4";
                 nvenc["Profile"] = "high";
-                nvenc["AdditionalOptions"] = "-maxrate 480k -bufsize 840k";
+                nvenc["AdditionalOptions"] = "-maxrate 860k -bufsize 1560k -pix_fmt yuv420p -movflags +faststart";
             }
             else
             {
                 nvenc["RateControl"] = "cq";
-                nvenc["CQ"] = opt.Quality == OsuQuality.P720_60 ? 22 : 20;
-                nvenc["Preset"] = "p6";
+                nvenc["CQ"] = 24;
+                nvenc["Preset"] = "p4";
                 nvenc["Profile"] = "high";
-                nvenc["AdditionalOptions"] = "";
+                nvenc["AdditionalOptions"] = "-pix_fmt yuv420p -movflags +faststart";
             }
 
             return MiniJson.Write(root);
         }
+
+        public static string BuildFaststartRemuxArgs(string inputPath, string outputPath) =>
+            "-hide_banner -loglevel error -y -i \"" + inputPath + "\" -c copy -movflags +faststart \"" + outputPath + "\"";
+
+        public static void ComputeUploadBitrates(double durationSeconds, long targetBytes, out int videoKbps, out int audioKbps)
+        {
+            double sec = durationSeconds > 1.0 ? durationSeconds : 180.0;
+            int totalKbps = (int)Math.Max(180, Math.Min(4500, (targetBytes * 8.0) / sec / 1000.0));
+            audioKbps = totalKbps >= 500 ? 96 : 64;
+            videoKbps = Math.Max(120, totalKbps - audioKbps);
+        }
+
+        public static string BuildUploadCompressArgs(string inputPath, string outputPath, int videoKbps, int audioKbps) =>
+            "-hide_banner -loglevel error -y -i \"" + inputPath + "\" -vf \"scale=-2:min(720\\,ih)\" -c:v libx264 -preset fast -pix_fmt yuv420p -b:v "
+            + videoKbps + "k -maxrate " + (int)(videoKbps * 1.15) + "k -bufsize " + (videoKbps * 2) + "k -c:a aac -b:a "
+            + audioKbps + "k -movflags +faststart \"" + outputPath + "\"";
 
         public static string SanitizeOutName(string raw)
         {
@@ -951,10 +1368,10 @@ namespace Pour
             return name.Length == 0 ? "osu-play" : name;
         }
 
-        public static List<string> BuildArgs(string replayPath, string settingsName, string outputBaseName)
+        public static List<string> BuildArgs(string replayPath, string settingsName, string outputBaseName, string skinName = null)
         {
             string safeOut = SanitizeOutName(outputBaseName);
-            return new List<string>
+            var args = new List<string>
             {
                 "-replay=" + replayPath,
                 "-settings=" + settingsName,
@@ -963,11 +1380,14 @@ namespace Pour
                 "-preciseprogress",
                 "-noupdatecheck"
             };
+            if (!string.IsNullOrWhiteSpace(skinName) && !skinName.Equals("default", StringComparison.OrdinalIgnoreCase))
+                args.Add("-skin=" + skinName);
+            return args;
         }
 
-        public static ProcessStartInfo BuildProcessStartInfo(string danserExe, string danserDir, string ffmpegDir, string replayPath, string settingsName, string outputBaseName)
+        public static ProcessStartInfo BuildProcessStartInfo(string danserExe, string danserDir, string ffmpegDir, string replayPath, string settingsName, string outputBaseName, string skinName = null)
         {
-            string args = string.Join(" ", BuildArgs(replayPath, settingsName, outputBaseName).Select(Q));
+            string args = string.Join(" ", BuildArgs(replayPath, settingsName, outputBaseName, skinName).Select(Q));
             var psi = new ProcessStartInfo(danserExe, args)
             {
                 UseShellExecute = false,
@@ -1021,6 +1441,58 @@ namespace Pour
         }
     }
 
+    sealed class ProgressStreamContent : HttpContent
+    {
+        readonly string filePath;
+        readonly long totalBytes;
+        readonly Action<long, long> onProgress;
+        readonly Action onActivity;
+        readonly CancellationToken ct;
+        readonly int bufferSize;
+
+        public ProgressStreamContent(string filePath, Action<long, long> onProgress, Action onActivity, CancellationToken ct, int bufferSize = 65536)
+        {
+            this.filePath = filePath;
+            this.totalBytes = new FileInfo(filePath).Length;
+            this.onProgress = onProgress;
+            this.onActivity = onActivity;
+            this.ct = ct;
+            this.bufferSize = bufferSize;
+            Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = totalBytes;
+            return true;
+        }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext context)
+        {
+            byte[] buf = new byte[bufferSize];
+            long sent = 0;
+            onActivity?.Invoke();
+            onProgress?.Invoke(0, totalBytes);
+            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, true))
+            {
+                int n;
+                while ((n = await fs.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await stream.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                    sent += n;
+                    onActivity?.Invoke();
+                    onProgress?.Invoke(sent, totalBytes);
+                }
+            }
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+            onActivity?.Invoke();
+        }
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, true));
+    }
+
     static class OsuEngine
     {
         public static string ToolsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "tools", "danser");
@@ -1031,6 +1503,7 @@ namespace Pour
         public const string OsuDirectMd5Prefix = "https://osu.direct/api/v2/md5/";
         public const string CatboyOszPrefix = "https://catboy.best/d/";
         public const string NerinyanOszPrefix = "https://api.nerinyan.moe/d/";
+        public const string OrdrSkinsApiPrefix = "https://apis.issou.best/ordr/skins?search=";
         public const string MissingBeatmapMessage = "Beatmap not found locally or on mirrors. Pick your osu! Songs folder or import the map.";
 
         static readonly object procLock = new object();
@@ -1040,14 +1513,517 @@ namespace Pour
         static bool? nvencSupported;
 
         public static readonly object CancelUploadSentinel = new object();
-        public const long CatboxMaxBytes = 200L * 1024L * 1024L;
-        public const string CatboxApiUrl = "https://catbox.moe/user/api.php";
+        public const string PomfUploadUrl = "https://pomf.lain.la/upload.php";
+        public const string UguuUploadUrl = "https://uguu.se/upload";
         public const string LitterboxApiUrl = "https://litterbox.catbox.moe/resources/internals/api.php";
+        public const long UguuMaxBytes = 128L * 1024L * 1024L;
+        public const long DiscordProxySafeMaxBytes = 25L * 1024L * 1024L;
+        public const long UploadTargetMaxBytes = 22L * 1024L * 1024L;
+        public const int UploadHostStallTimeoutMs = 20000;
+
+        sealed class UploadHostSpec
+        {
+            public string Name;
+            public string Endpoint;
+            public string FileField;
+            public long MaxBytes;
+            public bool IsPomfJson;
+            public Dictionary<string, string> ExtraFields;
+        }
+
+        static readonly UploadHostSpec[] UploadHosts =
+        {
+            new UploadHostSpec { Name = "pomf.lain.la", Endpoint = PomfUploadUrl, FileField = "files[]", MaxBytes = long.MaxValue, IsPomfJson = true },
+            new UploadHostSpec { Name = "uguu.se", Endpoint = UguuUploadUrl, FileField = "files[]", MaxBytes = UguuMaxBytes, IsPomfJson = true },
+            new UploadHostSpec
+            {
+                Name = "Litterbox",
+                Endpoint = LitterboxApiUrl,
+                FileField = "fileToUpload",
+                MaxBytes = 1024L * 1024L * 1024L,
+                IsPomfJson = false,
+                ExtraFields = new Dictionary<string, string> { { "reqtype", "fileupload" }, { "time", "72h" } }
+            }
+        };
 
         public static bool IsBusy { get; private set; }
         public static bool IsRendering { get; private set; }
 
         public static void SetBusyForTest(bool busy) => IsBusy = busy;
+
+        public static void EnsureNetworkDefaults()
+        {
+            ServicePointManager.Expect100Continue = false;
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; }
+            catch { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
+        }
+
+        public static bool IsDirectMp4Url(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string t = text.Trim();
+            if (!Uri.TryCreate(t, UriKind.Absolute, out var u)) return false;
+            if (!u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) && !u.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return u.AbsolutePath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string ParseUploadUrlFromResponse(string body, bool isPomfJson)
+        {
+            if (string.IsNullOrWhiteSpace(body)) return null;
+            string trimmed = body.Trim();
+            if (!isPomfJson)
+                return IsDirectMp4Url(trimmed) ? trimmed : null;
+
+            try
+            {
+                var obj = MiniJson.ParseObject(trimmed);
+                if (obj.TryGetValue("success", out var succ) && succ is bool ok && !ok)
+                    return null;
+                if (obj.TryGetValue("files", out var filesObj) && filesObj is IEnumerable filesEnum)
+                {
+                    foreach (var item in filesEnum)
+                    {
+                        if (item is IDictionary fDict && fDict.Contains("url"))
+                        {
+                            string u = Convert.ToString(fDict["url"], CultureInfo.InvariantCulture)?.Trim();
+                            if (IsDirectMp4Url(u)) return u;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            var m = Regex.Match(trimmed, "\"url\"\\s*:\\s*\"([^\"]+\\.mp4(?:\\?[^\"]*)?)\"", RegexOptions.IgnoreCase);
+            if (m.Success)
+            {
+                string u = Regex.Unescape(m.Groups[1].Value).Trim();
+                if (IsDirectMp4Url(u)) return u;
+            }
+            return null;
+        }
+
+        public static string FormatUploadProgress(long sentBytes, long totalBytes)
+        {
+            if (totalBytes <= 0) return "Uploading…";
+            int pct = Math.Max(0, Math.Min(100, (int)(sentBytes * 100 / totalBytes)));
+            return "Uploading " + Fmt.Size(totalBytes) + "… " + pct + "%";
+        }
+
+        public static async Task<bool> VerifyVideoEmbedUrlAsync(HttpClient http, string url, CancellationToken ct)
+        {
+            if (!IsDirectMp4Url(url)) return false;
+            using (var req = new HttpRequestMessage(HttpMethod.Head, url))
+            using (var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            {
+                if (!resp.IsSuccessStatusCode) return false;
+                string media = resp.Content?.Headers?.ContentType?.MediaType;
+                if (string.IsNullOrEmpty(media) && resp.Content?.Headers != null && resp.Content.Headers.TryGetValues("Content-Type", out var vals))
+                    media = vals.FirstOrDefault()?.Split(';')[0].Trim();
+                return !string.IsNullOrEmpty(media) && media.StartsWith("video/", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        public static async Task<string> UploadVideoAsync(
+            string filePath,
+            Action<string, double> progress,
+            CancellationToken ct,
+            HttpMessageHandler httpHandler = null,
+            Func<string, string, CancellationToken, Task<string>> compressForUpload = null,
+            int? stallTimeoutMsOverride = null)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                throw new FileNotFoundException("Rendered MP4 file not found.", filePath);
+
+            EnsureNetworkDefaults();
+            bool ownBusy = !IsBusy;
+            if (ownBusy) IsBusy = true;
+            string tempUploadFile = null;
+            try
+            {
+                string uploadPath = filePath;
+                long origSize = new FileInfo(filePath).Length;
+                if (origSize > DiscordProxySafeMaxBytes)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("Optimizing for Discord…", -1);
+                    tempUploadFile = Path.Combine(Path.GetTempPath(), "Pour-upload-" + Guid.NewGuid().ToString("N") + ".mp4");
+                    uploadPath = await (compressForUpload ?? DefaultCompressForUploadAsync)(filePath, tempUploadFile, ct).ConfigureAwait(false);
+                    if (string.IsNullOrEmpty(uploadPath) || !File.Exists(uploadPath))
+                        uploadPath = filePath;
+                }
+
+                long uploadSize = new FileInfo(uploadPath).Length;
+                int stallTimeoutMs = stallTimeoutMsOverride ?? UploadHostStallTimeoutMs;
+
+                using (var http = CreateHttpClient(httpHandler, 300))
+                {
+                    foreach (var host in UploadHosts)
+                    {
+                        if (uploadSize > host.MaxBytes) continue;
+                        ct.ThrowIfCancellationRequested();
+                        progress?.Invoke("Uploading " + Fmt.Size(uploadSize) + "… 0%", 0);
+
+                        try
+                        {
+                            string verified = await TryUploadToHostAsync(http, host, uploadPath, uploadSize, stallTimeoutMs, progress, ct).ConfigureAwait(false);
+                            if (!string.IsNullOrEmpty(verified)) return verified;
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch (OperationCanceledException) { /* Host stalled past 20s; fail over to next host */ }
+                        catch (Exception ex) { Log.Crash(ex); }
+                    }
+                }
+
+                throw new Exception("Upload failed on all hosts or returned a non-video link.");
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tempUploadFile))
+                    try { if (File.Exists(tempUploadFile)) File.Delete(tempUploadFile); } catch { }
+                if (ownBusy) IsBusy = false;
+            }
+        }
+
+        static async Task<string> TryUploadToHostAsync(
+            HttpClient http,
+            UploadHostSpec host,
+            string filePath,
+            long fileSize,
+            int stallTimeoutMs,
+            Action<string, double> progress,
+            CancellationToken outerCt)
+        {
+            long lastActivity = Stopwatch.GetTimestamp();
+            using (var hostCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt))
+            using (var watchdog = new System.Threading.Timer(_ =>
+            {
+                long elapsedMs = (Stopwatch.GetTimestamp() - Interlocked.Read(ref lastActivity)) * 1000 / Stopwatch.Frequency;
+                if (elapsedMs >= stallTimeoutMs)
+                    try { hostCts.Cancel(); } catch { }
+            }, null, Math.Min(1000, Math.Max(50, stallTimeoutMs / 4)), Math.Min(1000, Math.Max(50, stallTimeoutMs / 4))))
+            {
+                void Touch() => Interlocked.Exchange(ref lastActivity, Stopwatch.GetTimestamp());
+                string safeName = Path.GetFileName(filePath).Replace("\"", "_");
+
+                using (var form = new MultipartFormDataContent("----PourUpload" + Guid.NewGuid().ToString("N")))
+                {
+                    if (host.ExtraFields != null)
+                    {
+                        foreach (var kv in host.ExtraFields)
+                        {
+                            var sc = new StringContent(kv.Value, Encoding.UTF8);
+                            sc.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "\"" + kv.Key + "\"" };
+                            form.Add(sc);
+                        }
+                    }
+
+                    var fileContent = new ProgressStreamContent(
+                        filePath,
+                        (sent, total) =>
+                        {
+                            double frac = total > 0 ? Math.Max(0, Math.Min(1, (double)sent / total)) : -1;
+                            progress?.Invoke(FormatUploadProgress(sent, total), frac);
+                        },
+                        Touch,
+                        hostCts.Token);
+                    fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+                    {
+                        Name = "\"" + host.FileField + "\"",
+                        FileName = "\"" + safeName + "\""
+                    };
+                    form.Add(fileContent);
+
+                    using (var req = new HttpRequestMessage(HttpMethod.Post, host.Endpoint) { Content = form })
+                    using (var resp = await http.SendAsync(req, HttpCompletionOption.ResponseContentRead, hostCts.Token).ConfigureAwait(false))
+                    {
+                        Touch();
+                        if (!resp.IsSuccessStatusCode) return null;
+                        string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        Touch();
+                        string candidateUrl = ParseUploadUrlFromResponse(body, host.IsPomfJson);
+                        if (!IsDirectMp4Url(candidateUrl)) return null;
+                        if (!await VerifyVideoEmbedUrlAsync(http, candidateUrl, hostCts.Token).ConfigureAwait(false)) return null;
+                        return candidateUrl;
+                    }
+                }
+            }
+        }
+
+        static async Task<string> DefaultCompressForUploadAsync(string sourcePath, string destPath, CancellationToken ct)
+        {
+            if (!Tools.FfmpegReady)
+                await Tools.EnsureFfmpegAsync(_ => { }).ConfigureAwait(false);
+            string ffmpegExe = Path.Combine(Tools.FfmpegDir, "ffmpeg.exe");
+            if (!File.Exists(ffmpegExe)) throw new FileNotFoundException("ffmpeg.exe not found for Discord compression.", ffmpegExe);
+
+            double durationSec = await ProbeVideoDurationSecondsAsync(ffmpegExe, sourcePath, ct).ConfigureAwait(false);
+            // Aim for 20.5 MB on pass 1 to leave safe container overhead under 22 MB
+            DanserConfig.ComputeUploadBitrates(durationSec, (long)(20.5 * 1024 * 1024), out int videoKbps, out int audioKbps);
+            await RunFfmpegArgsAsync(ffmpegExe, DanserConfig.BuildUploadCompressArgs(sourcePath, destPath, videoKbps, audioKbps), ct).ConfigureAwait(false);
+
+            if (File.Exists(destPath) && new FileInfo(destPath).Length > UploadTargetMaxBytes)
+            {
+                ct.ThrowIfCancellationRequested();
+                int tighterVideo = Math.Max(120, (int)(videoKbps * 0.72));
+                await RunFfmpegArgsAsync(ffmpegExe, DanserConfig.BuildUploadCompressArgs(sourcePath, destPath, tighterVideo, Math.Min(audioKbps, 64)), ct).ConfigureAwait(false);
+            }
+            return destPath;
+        }
+
+        static async Task<double> ProbeVideoDurationSecondsAsync(string ffmpegExe, string videoPath, CancellationToken ct)
+        {
+            try
+            {
+                string ffprobeExe = Path.Combine(Path.GetDirectoryName(ffmpegExe) ?? "", "ffprobe.exe");
+                if (File.Exists(ffprobeExe))
+                {
+                    var outText = await RunToolCaptureAsync(ffprobeExe,
+                        "-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"" + videoPath + "\"", ct).ConfigureAwait(false);
+                    if (double.TryParse((outText ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d > 0)
+                        return d;
+                }
+                string probeErr = await RunToolCaptureAsync(ffmpegExe, "-hide_banner -i \"" + videoPath + "\"", ct).ConfigureAwait(false);
+                var m = Regex.Match(probeErr ?? "", @"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)");
+                if (m.Success)
+                {
+                    double hrs = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                    double mins = double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                    double secs = double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+                    return hrs * 3600.0 + mins * 60.0 + secs;
+                }
+            }
+            catch { }
+            return 180.0;
+        }
+
+        static async Task<string> RunToolCaptureAsync(string exe, string args, CancellationToken ct)
+        {
+            return await Task.Run(() =>
+            {
+                var sb = new StringBuilder();
+                var psi = new ProcessStartInfo(exe, args)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                using (var p = Process.Start(psi))
+                {
+                    var oTask = p.StandardOutput.ReadToEndAsync();
+                    var eTask = p.StandardError.ReadToEndAsync();
+                    while (!p.WaitForExit(100))
+                    {
+                        if (ct.IsCancellationRequested) { Downloader.KillTree(p); ct.ThrowIfCancellationRequested(); }
+                    }
+                    try { sb.Append(oTask.Result).Append('\n').Append(eTask.Result); } catch { }
+                }
+                return sb.ToString();
+            }, ct);
+        }
+
+        static async Task RunFfmpegArgsAsync(string ffmpegExe, string args, CancellationToken ct)
+        {
+            await Task.Run(() =>
+            {
+                var err = new StringBuilder();
+                var psi = new ProcessStartInfo(ffmpegExe, args)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                using (var p = Process.Start(psi))
+                {
+                    lock (procLock) { activeProc = p; }
+                    try
+                    {
+                        p.OutputDataReceived += (_, __) => { };
+                        p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (err) { if (err.Length < 4096) err.AppendLine(e.Data); } };
+                        p.BeginOutputReadLine();
+                        p.BeginErrorReadLine();
+                        while (!p.WaitForExit(100))
+                        {
+                            if (ct.IsCancellationRequested || cancelRequested)
+                            {
+                                Downloader.KillTree(p);
+                                break;
+                            }
+                        }
+                        try { p.WaitForExit(1000); } catch { }
+                        if (ct.IsCancellationRequested || cancelRequested) throw new OperationCanceledException(ct);
+                        if (p.ExitCode != 0) throw new Exception("ffmpeg failed: " + ExtractErrorReason(err.ToString(), p.ExitCode));
+                    }
+                    finally
+                    {
+                        lock (procLock) { if (activeProc == p) activeProc = null; }
+                    }
+                }
+            }, ct);
+        }
+
+        static async Task<string> EnsureFaststartAsync(string ffmpegExe, string mp4Path, CancellationToken ct)
+        {
+            string fastPath = Path.Combine(Path.GetDirectoryName(mp4Path), Path.GetFileNameWithoutExtension(mp4Path) + "_faststart.mp4");
+            try
+            {
+                await RunFfmpegArgsAsync(ffmpegExe, DanserConfig.BuildFaststartRemuxArgs(mp4Path, fastPath), ct);
+                if (File.Exists(fastPath) && new FileInfo(fastPath).Length > 0)
+                {
+                    try { File.Delete(mp4Path); } catch { }
+                    File.Move(fastPath, mp4Path);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                try { if (File.Exists(fastPath)) File.Delete(fastPath); } catch { }
+            }
+            return mp4Path;
+        }
+
+        public static string ParseOrdrSkinDownloadUrl(string json, string preferredName = null)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                object parsed = MiniJson.ParseValue(json);
+                var candidates = new List<IDictionary>();
+
+                if (parsed is IDictionary rootDict)
+                {
+                    foreach (var k in new[] { "skins", "data", "results" })
+                    {
+                        if (rootDict.Contains(k) && rootDict[k] is IEnumerable arr)
+                        {
+                            foreach (var item in arr)
+                                if (item is IDictionary d) candidates.Add(d);
+                        }
+                    }
+                    if (candidates.Count == 0) candidates.Add(rootDict);
+                }
+                else if (parsed is IEnumerable topArr)
+                {
+                    foreach (var item in topArr)
+                        if (item is IDictionary d) candidates.Add(d);
+                }
+
+                string firstUrl = null;
+                string preferredUrl = null;
+                string prefNorm = NormalizeSkinToken(preferredName);
+
+                foreach (var d in candidates)
+                {
+                    if (d.Contains("removed") && d["removed"] is bool rem && rem) continue;
+                    string url = null;
+                    foreach (var uk in new[] { "downloadLink", "downloadUrl", "download_url", "url", "link" })
+                    {
+                        if (d.Contains(uk) && d[uk] != null)
+                        {
+                            string u = Convert.ToString(d[uk], CultureInfo.InvariantCulture)?.Trim();
+                            if (IsValidUploadUrl(u)) { url = u; break; }
+                        }
+                    }
+                    if (url == null) continue;
+                    if (firstUrl == null) firstUrl = url;
+
+                    if (prefNorm.Length > 0)
+                    {
+                        foreach (var nk in new[] { "presentationName", "skinName", "name", "skin" })
+                        {
+                            if (!d.Contains(nk) || d[nk] == null) continue;
+                            string candName = NormalizeSkinToken(Convert.ToString(d[nk], CultureInfo.InvariantCulture));
+                            if (candName == prefNorm || candName.Contains(prefNorm) || prefNorm.Contains(candName))
+                            {
+                                preferredUrl = url;
+                                break;
+                            }
+                        }
+                        if (preferredUrl != null) return preferredUrl;
+                    }
+                }
+                return preferredUrl ?? firstUrl;
+            }
+            catch { return null; }
+        }
+
+        static string NormalizeSkinToken(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return "";
+            var sb = new StringBuilder(s.Length);
+            foreach (char c in s.ToLowerInvariant())
+                if (char.IsLetterOrDigit(c)) sb.Append(c);
+            return sb.ToString();
+        }
+
+        public static async Task<string> InstallCuratedSkinAsync(
+            CuratedSkin skin,
+            string cachedSkinsDir,
+            Action<string, double> progress,
+            CancellationToken ct,
+            HttpMessageHandler handler = null)
+        {
+            if (skin == null) throw new ArgumentNullException(nameof(skin));
+            string existing = OsuPaths.FindSkinDir(skin.Name, null, cachedSkinsDir);
+            if (existing != null) return skin.Name;
+
+            EnsureNetworkDefaults();
+            Directory.CreateDirectory(cachedSkinsDir);
+            string tempOsk = Path.Combine(cachedSkinsDir, "_curated_" + Guid.NewGuid().ToString("N") + ".osk");
+            try
+            {
+                progress?.Invoke("Installing skin " + skin.Name + "…", -1);
+                using (var http = CreateHttpClient(handler, 120))
+                {
+                    string queryUrl = OrdrSkinsApiPrefix + Uri.EscapeDataString(skin.SearchQuery ?? skin.Name);
+                    string searchJson;
+                    using (var resp = await http.GetAsync(queryUrl, ct).ConfigureAwait(false))
+                    {
+                        if (!resp.IsSuccessStatusCode)
+                            throw new Exception("Skin lookup failed (HTTP " + (int)resp.StatusCode + ").");
+                        searchJson = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
+
+                    string dlUrl = ParseOrdrSkinDownloadUrl(searchJson, skin.Name);
+                    if (string.IsNullOrEmpty(dlUrl))
+                        throw new Exception("Couldn't find download URL for " + skin.Name + ".");
+
+                    using (var dlResp = await http.GetAsync(dlUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                    {
+                        if (!dlResp.IsSuccessStatusCode)
+                            throw new Exception("Skin download failed (HTTP " + (int)dlResp.StatusCode + ").");
+                        long total = dlResp.Content.Headers.ContentLength ?? -1;
+                        using (var src = await dlResp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (var dst = File.Create(tempOsk))
+                        {
+                            byte[] buf = new byte[65536];
+                            long got = 0;
+                            int n;
+                            while ((n = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                            {
+                                await dst.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                                got += n;
+                                if (total > 0)
+                                    progress?.Invoke("Installing skin " + skin.Name + " · " + (int)(got * 100 / total) + "%", Math.Max(0, Math.Min(1, (double)got / total)));
+                            }
+                        }
+                    }
+                }
+
+                progress?.Invoke("Unpacking skin " + skin.Name + "…", -1);
+                return await Task.Run(() => OsuPaths.ImportOskSkin(tempOsk, cachedSkinsDir, skin.Name), ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                try { if (File.Exists(tempOsk)) File.Delete(tempOsk); } catch { }
+            }
+        }
 
         public static bool IsValidUploadUrl(string text)
         {
@@ -1056,122 +2032,6 @@ namespace Pour
             return Uri.TryCreate(t, UriKind.Absolute, out var u)
                 && (u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
                     || u.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase));
-        }
-
-        public static async Task<string> UploadVideoAsync(
-            string filePath,
-            Action<string, double> progress,
-            CancellationToken ct,
-            Func<string, string, IReadOnlyDictionary<string, string>, Action<double>, CancellationToken, Task<string>> postMultipart = null)
-        {
-            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
-                throw new FileNotFoundException("Rendered MP4 file not found.", filePath);
-
-            bool ownBusy = !IsBusy;
-            if (ownBusy) IsBusy = true;
-            try
-            {
-                var sender = postMultipart ?? PostMultipartFileAsync;
-                long size = new FileInfo(filePath).Length;
-                string url = null;
-
-                if (size <= CatboxMaxBytes)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    progress?.Invoke("Uploading to Catbox…", 0);
-                    try
-                    {
-                        var fields = new Dictionary<string, string> { { "reqtype", "fileupload" } };
-                        string res = await sender(CatboxApiUrl, filePath, fields,
-                            p => progress?.Invoke(p >= 0 ? "Uploading to Catbox · " + (int)(p * 100) + "%" : "Uploading to Catbox…", p), ct);
-                        if (IsValidUploadUrl(res)) url = res.Trim();
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch { url = null; }
-                }
-
-                if (url == null)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    progress?.Invoke(size > CatboxMaxBytes ? "File over 200 MB, uploading to Litterbox…" : "Catbox failed, trying Litterbox…", 0);
-                    var fields = new Dictionary<string, string> { { "reqtype", "fileupload" }, { "time", "72h" } };
-                    string res = await sender(LitterboxApiUrl, filePath, fields,
-                        p => progress?.Invoke(p >= 0 ? "Uploading to Litterbox · " + (int)(p * 100) + "%" : "Uploading to Litterbox…", p), ct);
-                    if (!IsValidUploadUrl(res))
-                        throw new Exception("Upload failed: host did not return a valid link.");
-                    url = res.Trim();
-                }
-
-                return url;
-            }
-            finally
-            {
-                if (ownBusy) IsBusy = false;
-            }
-        }
-
-        static async Task<string> PostMultipartFileAsync(
-            string endpoint,
-            string filePath,
-            IReadOnlyDictionary<string, string> fields,
-            Action<double> onProgress,
-            CancellationToken ct)
-        {
-            string boundary = "----PourBoundary" + Guid.NewGuid().ToString("N");
-            var prefix = new StringBuilder();
-            if (fields != null)
-            {
-                foreach (var kv in fields)
-                {
-                    prefix.Append("--").Append(boundary).Append("\r\n");
-                    prefix.Append("Content-Disposition: form-data; name=\"").Append(kv.Key).Append("\"\r\n\r\n");
-                    prefix.Append(kv.Value).Append("\r\n");
-                }
-            }
-            string safeName = Path.GetFileName(filePath).Replace("\"", "_");
-            prefix.Append("--").Append(boundary).Append("\r\n");
-            prefix.Append("Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"").Append(safeName).Append("\"\r\n");
-            prefix.Append("Content-Type: video/mp4\r\n\r\n");
-
-            byte[] head = Encoding.UTF8.GetBytes(prefix.ToString());
-            byte[] tail = Encoding.UTF8.GetBytes("\r\n--" + boundary + "--\r\n");
-            long fileLen = new FileInfo(filePath).Length;
-            long totalLen = head.Length + fileLen + tail.Length;
-
-            var req = (HttpWebRequest)WebRequest.Create(endpoint);
-            req.Method = "POST";
-            req.UserAgent = "Pour/1.0";
-            req.ContentType = "multipart/form-data; boundary=" + boundary;
-            req.AllowWriteStreamBuffering = false;
-            req.SendChunked = false;
-            req.ContentLength = totalLen;
-            req.Timeout = 300000;
-            req.ReadWriteTimeout = 300000;
-
-            using (ct.Register(() => { try { req.Abort(); } catch { } }))
-            {
-                using (var reqStream = await req.GetRequestStreamAsync())
-                {
-                    await reqStream.WriteAsync(head, 0, head.Length, ct);
-                    byte[] buf = new byte[65536];
-                    long sent = 0;
-                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, buf.Length, true))
-                    {
-                        int n;
-                        while ((n = await fs.ReadAsync(buf, 0, buf.Length, ct)) > 0)
-                        {
-                            await reqStream.WriteAsync(buf, 0, n, ct);
-                            sent += n;
-                            if (fileLen > 0) onProgress?.Invoke(Math.Max(0, Math.Min(1, (double)sent / fileLen)));
-                        }
-                    }
-                    await reqStream.WriteAsync(tail, 0, tail.Length, ct);
-                }
-
-                using (var resp = (HttpWebResponse)await req.GetResponseAsync())
-                using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                    return (await rd.ReadToEndAsync()).Trim();
-            }
         }
 
         public static string FindExe()
@@ -1321,6 +2181,7 @@ namespace Pour
             IsBusy = true;
             cancelRequested = false;
             string tempDir = Path.Combine(Path.GetTempPath(), "Pour-osu-" + Guid.NewGuid().ToString("N"));
+            string cleanSkinDir = Path.Combine(CachedSkinsDir, OsuPaths.CleanTempSkinName);
             lock (procLock) { activeTempDir = tempDir; }
 
             try
@@ -1328,14 +2189,19 @@ namespace Pour
                 string stableRoot = OsuPaths.DetectStableRoot(st.OsuStableDir);
                 string lazerRoot = OsuPaths.DetectLazerRoot(st.OsuLazerDir);
                 string songsDir = OsuPaths.ResolveSongsDir(st.OsuStableDir);
-                OsuPaths.EnsureSkinExtracted(st.OsuSkin, stableRoot, CachedSkinsDir);
-                string skinsDir = OsuPaths.ResolveSkinsDirForSkin(st.OsuStableDir, CachedSkinsDir, st.OsuSkin);
+
+                OsuPaths.EnsureSkinExtracted(st.OsuSkin, stableRoot, CachedSkinsDir, lazerRoot);
+                var curated = OsuPaths.FindCuratedSkin(st.OsuSkin);
+                if (curated != null && OsuPaths.FindSkinDir(st.OsuSkin, stableRoot, CachedSkinsDir) == null)
+                    await InstallCuratedSkinAsync(curated, CachedSkinsDir, progress, cts.Token).ConfigureAwait(false);
+
+                OsuPaths.ResolveRenderSkin(st.OsuSkin, st.OsuStableDir, CachedSkinsDir, st.OsuLazerDir, st.OsuCleanPlay, out string skinsDir, out string renderSkin);
 
                 if (!Tools.FfmpegReady)
-                    await Tools.EnsureFfmpegAsync(msg => progress(msg, -1));
+                    await Tools.EnsureFfmpegAsync(msg => progress(msg, -1)).ConfigureAwait(false);
                 cts.Token.ThrowIfCancellationRequested();
 
-                await EnsureDanserAsync((msg, p) => progress(msg, p), cts.Token);
+                await EnsureDanserAsync((msg, p) => progress(msg, p), cts.Token).ConfigureAwait(false);
                 cts.Token.ThrowIfCancellationRequested();
 
                 string danserExe = FindExe();
@@ -1358,19 +2224,20 @@ namespace Pour
                     LazerRoot = lazerRoot,
                     SongsDir = songsDir,
                     SkinsDir = skinsDir,
-                    Skin = st.OsuSkin,
+                    Skin = renderSkin,
                     Quality = OsuPaths.ParseQuality(st.OsuQuality),
                     Dim = st.OsuDim,
                     PpCounter = st.OsuPp,
                     HitError = st.OsuHitError,
                     Storyboard = st.OsuStoryboard,
+                    CleanPlay = st.OsuCleanPlay,
                     Volume = st.OsuVolume,
                     OutputDir = tempDir,
                     OutputName = baseName
                 };
 
                 progress("Checking GPU encoder…", -1);
-                bool tryNvenc = await Task.Run(() => ProbeNvenc(ffmpegExe), cts.Token);
+                bool tryNvenc = await Task.Run(() => ProbeNvenc(ffmpegExe), cts.Token).ConfigureAwait(false);
 
                 string renderedFile = await RenderWithBeatmapFallbackAsync(
                     replay,
@@ -1383,11 +2250,13 @@ namespace Pour
                         tryNvenc,
                         cts.Token,
                         useNvenc => RunDanserOnceAsync(danserExe, danserDir, curOpt, useNvenc, progress, cts.Token),
-                        () => progress("NVENC failed, retrying with CPU (libx264)…", -1)));
+                        () => progress("NVENC failed, retrying with CPU (libx264)…", -1))).ConfigureAwait(false);
 
                 cts.Token.ThrowIfCancellationRequested();
                 if (string.IsNullOrEmpty(renderedFile) || !File.Exists(renderedFile))
                     throw new Exception("danser-go exited without producing an MP4. See danser-last.log.");
+
+                await EnsureFaststartAsync(ffmpegExe, renderedFile, cts.Token).ConfigureAwait(false);
 
                 string osuOutDir = OsuPaths.OsuOutputDir(st.Folder);
                 Directory.CreateDirectory(osuOutDir);
@@ -1399,6 +2268,7 @@ namespace Pour
             {
                 IsRendering = false;
                 IsBusy = false;
+                OsuPaths.CleanupCleanTempSkin(cleanSkinDir);
                 CleanupTemp();
             }
         }
@@ -1480,10 +2350,10 @@ namespace Pour
                     ct.ThrowIfCancellationRequested();
                     try
                     {
-                        using (var resp = await http.GetAsync(endpoint, ct))
+                        using (var resp = await http.GetAsync(endpoint, ct).ConfigureAwait(false))
                         {
                             if (!resp.IsSuccessStatusCode) continue;
-                            string body = await resp.Content.ReadAsStringAsync();
+                            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                             long setId = ParseBeatmapSetId(body);
                             if (setId > 0) return setId;
                         }
@@ -1502,7 +2372,7 @@ namespace Pour
             CancellationToken ct,
             HttpMessageHandler handler = null)
         {
-            long setId = await LookupBeatmapSetIdAsync(md5, ct, handler);
+            long setId = await LookupBeatmapSetIdAsync(md5, ct, handler).ConfigureAwait(false);
             if (setId <= 0) return null;
 
             string mapDir = Path.Combine(cacheSongsDir, setId.ToString(CultureInfo.InvariantCulture));
@@ -1530,19 +2400,19 @@ namespace Pour
                         ct.ThrowIfCancellationRequested();
                         try
                         {
-                            using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
+                            using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
                             {
                                 if (!resp.IsSuccessStatusCode) continue;
                                 long total = resp.Content.Headers.ContentLength ?? -1;
-                                using (var src = await resp.Content.ReadAsStreamAsync())
+                                using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
                                 using (var dst = File.Create(tempZip))
                                 {
                                     byte[] buf = new byte[65536];
                                     long got = 0;
                                     int n;
-                                    while ((n = await src.ReadAsync(buf, 0, buf.Length, ct)) > 0)
+                                    while ((n = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
                                     {
-                                        await dst.WriteAsync(buf, 0, n, ct);
+                                        await dst.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
                                         got += n;
                                         if (total > 0) progress?.Invoke("Downloading beatmap · " + (int)(got * 100 / total) + "%", Math.Max(0, Math.Min(1, (double)got / total)));
                                     }
@@ -1564,7 +2434,7 @@ namespace Pour
                 ct.ThrowIfCancellationRequested();
 
                 progress?.Invoke("Unpacking beatmap…", -1);
-                await Task.Run(() => ExtractOszZip(tempZip, tempExtract, mapDir), ct);
+                await Task.Run(() => ExtractOszZip(tempZip, tempExtract, mapDir), ct).ConfigureAwait(false);
                 return Directory.Exists(mapDir) && Directory.EnumerateFiles(mapDir, "*.osu", SearchOption.AllDirectories).Any()
                     ? mapDir
                     : null;
@@ -1642,7 +2512,7 @@ namespace Pour
             {
                 try
                 {
-                    return await renderAttempt(opt);
+                    return await renderAttempt(opt).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (LooksLikeBeatmapNotFound(ex.Message))
@@ -1653,7 +2523,7 @@ namespace Pour
 
             ct.ThrowIfCancellationRequested();
             progress?.Invoke("Downloading beatmap…", -1);
-            string cachedMapDir = await FetchBeatmapByMd5Async(replay?.BeatmapMd5, cachedSongsDir, progress, ct, mirrorHandler);
+            string cachedMapDir = await FetchBeatmapByMd5Async(replay?.BeatmapMd5, cachedSongsDir, progress, ct, mirrorHandler).ConfigureAwait(false);
             if (string.IsNullOrEmpty(cachedMapDir))
                 throw new InvalidOperationException(MissingBeatmapMessage);
 
@@ -1663,7 +2533,7 @@ namespace Pour
 
             try
             {
-                return await renderAttempt(opt);
+                return await renderAttempt(opt).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) when (LooksLikeBeatmapNotFound(ex.Message))
@@ -1682,7 +2552,7 @@ namespace Pour
             {
                 try
                 {
-                    T res = await runAttempt(true);
+                    T res = await runAttempt(true).ConfigureAwait(false);
                     if (res != null) return res;
                 }
                 catch (OperationCanceledException) { throw; }
@@ -1693,7 +2563,7 @@ namespace Pour
                 onFallback?.Invoke();
             }
 
-            return await runAttempt(false);
+            return await runAttempt(false).ConfigureAwait(false);
         }
 
         static async Task<string> RunDanserOnceAsync(string danserExe, string danserDir, OsuRenderOptions opt, bool useNvenc, Action<string, double> progress, CancellationToken ct)
@@ -1707,7 +2577,7 @@ namespace Pour
             string profilePath = Path.Combine(settingsDir, profileName + ".json");
             File.WriteAllText(profilePath, DanserConfig.BuildSettingsJson(opt, useNvenc, baseJson), Encoding.UTF8);
 
-            var psi = DanserConfig.BuildProcessStartInfo(danserExe, danserDir, Tools.FfmpegDir, opt.ReplayPath, profileName, opt.OutputName);
+            var psi = DanserConfig.BuildProcessStartInfo(danserExe, danserDir, Tools.FfmpegDir, opt.ReplayPath, profileName, opt.OutputName, opt.Skin);
             var fullLog = new StringBuilder();
             string encLabel = useNvenc ? "NVENC" : "CPU";
             DateTime startedUtc = DateTime.UtcNow.AddSeconds(-2);
@@ -1741,11 +2611,12 @@ namespace Pour
                         lock (procLock) { if (activeProc == p) activeProc = null; }
                     }
                 }
-            });
+            }).ConfigureAwait(false);
 
             string captured;
             lock (fullLog) captured = fullLog.ToString();
             WriteDanserLastLog(psi, opt, encLabel, code, captured);
+            CheckSkinFallbackLog(captured, opt);
 
             if (ct.IsCancellationRequested || cancelRequested) throw new OperationCanceledException();
 
@@ -1799,6 +2670,7 @@ namespace Pour
                 sb.AppendLine("Arguments: " + psi.Arguments);
                 sb.AppendLine("OsuSongsDir: " + (opt?.SongsDir ?? ""));
                 sb.AppendLine("OsuSkinsDir: " + (opt?.SkinsDir ?? ""));
+                sb.AppendLine("CurrentSkin: " + (opt?.Skin ?? ""));
                 sb.AppendLine("ConfiguredOutputDir: " + (opt?.OutputDir ?? ""));
                 sb.AppendLine("ExitCode: " + exitCode);
                 sb.AppendLine("---- OUTPUT ----");
@@ -1806,6 +2678,47 @@ namespace Pour
                 File.WriteAllText(DanserLastLogPath, sb.ToString(), Encoding.UTF8);
             }
             catch { }
+        }
+
+        public static string FindSkinFallbackLine(string capturedOutput, string requestedSkin)
+        {
+            if (string.IsNullOrWhiteSpace(capturedOutput) || string.IsNullOrWhiteSpace(requestedSkin)
+                || requestedSkin.Equals("Default", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            foreach (var raw in capturedOutput.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("[out] ") || line.StartsWith("[err] ")) line = line.Substring(6).Trim();
+                if (line.Length == 0 || line.IndexOf("skin", StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+                string low = line.ToLowerInvariant();
+                if (low.Contains("falling back")
+                    || low.Contains("fallback")
+                    || low.Contains("not found")
+                    || low.Contains("doesn't exist")
+                    || low.Contains("does not exist")
+                    || low.Contains("failed to load")
+                    || low.Contains("couldn't load")
+                    || low.Contains("could not load")
+                    || low.Contains("\"default\"")
+                    || low.Contains("'default'")
+                    || low.Contains("default skin"))
+                    return line;
+            }
+            return null;
+        }
+
+        public static bool CheckSkinFallbackLog(string capturedOutput, OsuRenderOptions opt, Action<string> logSink = null)
+        {
+            string line = FindSkinFallbackLine(capturedOutput, opt?.Skin);
+            if (string.IsNullOrEmpty(line)) return false;
+
+            string msg = "danser-go skin fallback detected: Skin=\"" + (opt?.Skin ?? "")
+                + "\", OsuSkinsDir=\"" + (opt?.SkinsDir ?? "") + "\", Detail=\"" + line + "\". See " + DanserLastLogPath;
+            if (logSink != null) logSink(msg);
+            else Log.Crash(new Exception(msg));
+            return true;
         }
 
         static readonly Regex PctRx = new Regex(@"Progress:\s*(\d{1,3})%", RegexOptions.IgnoreCase);
@@ -1884,6 +2797,7 @@ namespace Pour
             lock (procLock) { dir = activeTempDir; activeTempDir = null; }
             if (!string.IsNullOrEmpty(dir))
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            OsuPaths.CleanupCleanTempSkin(Path.Combine(CachedSkinsDir, OsuPaths.CleanTempSkinName));
         }
     }
 }
