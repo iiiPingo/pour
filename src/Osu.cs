@@ -447,23 +447,187 @@ namespace Pour
             return bestPath;
         }
 
-        public static List<string> ListSkins(string stableRoot)
+        static readonly HashSet<string> SkinAssetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { ".png", ".jpg", ".wav", ".ogg", ".mp3" };
+
+        public static bool IsSkinAssetFile(string filePath)
         {
-            var skins = new List<string> { "Default" };
-            string dir = StableSkinsDir(stableRoot);
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return skins;
+            if (string.IsNullOrEmpty(filePath)) return false;
+            string name = Path.GetFileName(filePath);
+            if (name.Equals("skin.ini", StringComparison.OrdinalIgnoreCase)) return true;
+            return SkinAssetExts.Contains(Path.GetExtension(name));
+        }
+
+        public static bool IsValidSkinDir(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
             try
             {
-                foreach (var sub in Directory.EnumerateDirectories(dir)
-                    .Select(Path.GetFileName)
-                    .Where(n => !string.IsNullOrWhiteSpace(n) && !n.StartsWith(".") && !n.Equals("Default", StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
-                {
-                    skins.Add(sub);
-                }
+                return Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any(IsSkinAssetFile);
             }
-            catch { }
+            catch { return false; }
+        }
+
+        public static List<string> ListSkins(string stableRoot, string cachedSkinsDir = null)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void ScanDir(string dir)
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+                try
+                {
+                    foreach (var sub in Directory.EnumerateDirectories(dir))
+                    {
+                        string name = Path.GetFileName(sub);
+                        if (string.IsNullOrWhiteSpace(name) || name.StartsWith(".") || name.StartsWith("_")
+                            || name.Equals("Default", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (IsValidSkinDir(sub)) found.Add(name);
+                    }
+                    foreach (var osk in Directory.EnumerateFiles(dir, "*.osk", SearchOption.TopDirectoryOnly))
+                    {
+                        string name = Path.GetFileNameWithoutExtension(osk);
+                        if (!string.IsNullOrWhiteSpace(name) && !name.StartsWith(".")
+                            && !name.Equals("Default", StringComparison.OrdinalIgnoreCase))
+                            found.Add(name);
+                    }
+                }
+                catch { }
+            }
+
+            ScanDir(StableSkinsDir(stableRoot));
+            if (!string.IsNullOrWhiteSpace(cachedSkinsDir)) ScanDir(cachedSkinsDir);
+
+            var skins = new List<string> { "Default" };
+            skins.AddRange(found.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
             return skins;
+        }
+
+        public static string FindOskForSkin(string skinName, string stableRoot, string cachedSkinsDir)
+        {
+            if (string.IsNullOrWhiteSpace(skinName) || skinName.Equals("Default", StringComparison.OrdinalIgnoreCase)) return null;
+            foreach (var dir in new[] { cachedSkinsDir, StableSkinsDir(stableRoot) })
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+                try
+                {
+                    var match = Directory.EnumerateFiles(dir, "*.osk", SearchOption.TopDirectoryOnly)
+                        .FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Equals(skinName, StringComparison.OrdinalIgnoreCase));
+                    if (match != null) return match;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        public static string EnsureSkinExtracted(string skinName, string stableRoot, string cachedSkinsDir)
+        {
+            if (string.IsNullOrWhiteSpace(skinName) || skinName.Equals("Default", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.IsNullOrWhiteSpace(cachedSkinsDir))
+            {
+                string cached = Path.Combine(cachedSkinsDir, skinName);
+                if (IsValidSkinDir(cached)) return cached;
+            }
+            string stableSkins = StableSkinsDir(stableRoot);
+            if (!string.IsNullOrWhiteSpace(stableSkins))
+            {
+                string stableDir = Path.Combine(stableSkins, skinName);
+                if (IsValidSkinDir(stableDir)) return stableDir;
+            }
+            string osk = FindOskForSkin(skinName, stableRoot, cachedSkinsDir);
+            if (osk != null && !string.IsNullOrWhiteSpace(cachedSkinsDir))
+                return ImportOskSkin(osk, cachedSkinsDir);
+            return null;
+        }
+
+        public static string ImportOskSkin(string oskPath, string cachedSkinsDir)
+        {
+            if (string.IsNullOrWhiteSpace(oskPath) || !File.Exists(oskPath))
+                throw new FileNotFoundException("Skin archive (.osk) not found.", oskPath);
+            if (string.IsNullOrWhiteSpace(cachedSkinsDir))
+                throw new ArgumentException("Target skins directory is missing.");
+
+            string rawName = Path.GetFileNameWithoutExtension(oskPath) ?? "ImportedSkin";
+            foreach (char c in Path.GetInvalidFileNameChars()) rawName = rawName.Replace(c, '_');
+            string skinName = rawName.Trim();
+            if (skinName.Length == 0 || skinName.Equals("Default", StringComparison.OrdinalIgnoreCase))
+                skinName = "ImportedSkin";
+
+            string destDir = Path.Combine(cachedSkinsDir, skinName);
+            if (IsValidSkinDir(destDir)) return skinName;
+
+            Directory.CreateDirectory(cachedSkinsDir);
+            string tempZip = Path.Combine(cachedSkinsDir, "_skin_" + Guid.NewGuid().ToString("N") + ".zip");
+            string stageDir = Path.Combine(cachedSkinsDir, "_unpack_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.Copy(oskPath, tempZip, true);
+                Directory.CreateDirectory(stageDir);
+
+                string tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+                if (File.Exists(tar)) RunSimpleProc(tar, "-xf \"" + tempZip + "\" -C \"" + stageDir + "\"", cachedSkinsDir, 120000);
+
+                if (!IsValidSkinDir(stageDir))
+                {
+                    string ps = "Expand-Archive -LiteralPath '" + tempZip.Replace("'", "''") + "' -DestinationPath '" + stageDir.Replace("'", "''") + "' -Force";
+                    RunSimpleProc("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + ps + "\"", cachedSkinsDir, 120000);
+                }
+
+                if (!IsValidSkinDir(stageDir))
+                    throw new Exception("Archive does not look like an osu! skin.");
+
+                // Unwrap single enclosing folder if .osk packed everything inside one root folder
+                string contentRoot = stageDir;
+                if (!Directory.EnumerateFiles(stageDir, "*", SearchOption.TopDirectoryOnly).Any(IsSkinAssetFile))
+                {
+                    var subs = Directory.EnumerateDirectories(stageDir).ToList();
+                    if (subs.Count == 1 && IsValidSkinDir(subs[0])) contentRoot = subs[0];
+                }
+
+                if (Directory.Exists(destDir)) try { Directory.Delete(destDir, true); } catch { }
+                try
+                {
+                    Directory.Move(contentRoot, destDir);
+                }
+                catch
+                {
+                    Directory.CreateDirectory(destDir);
+                    foreach (var d in Directory.EnumerateDirectories(contentRoot, "*", SearchOption.AllDirectories))
+                    {
+                        string rel = d.Substring(contentRoot.Length).TrimStart('\\', '/');
+                        Directory.CreateDirectory(Path.Combine(destDir, rel));
+                    }
+                    foreach (var f in Directory.EnumerateFiles(contentRoot, "*", SearchOption.AllDirectories))
+                    {
+                        string rel = f.Substring(contentRoot.Length).TrimStart('\\', '/');
+                        string dst = Path.Combine(destDir, rel);
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                        File.Copy(f, dst, true);
+                    }
+                }
+                return skinName;
+            }
+            finally
+            {
+                try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+                try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+            }
+        }
+
+        public static string ResolveSkinsDirForSkin(string stableOverride, string cachedSkinsDir, string skinName)
+        {
+            if (!string.IsNullOrWhiteSpace(skinName)
+                && !skinName.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(cachedSkinsDir)
+                && IsValidSkinDir(Path.Combine(cachedSkinsDir, skinName)))
+                return cachedSkinsDir;
+            return ResolveSkinsDir(stableOverride);
+        }
+
+        static void RunSimpleProc(string exe, string args, string workDir, int timeoutMs)
+        {
+            using (var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workDir }))
+                if (!p.WaitForExit(timeoutMs)) try { p.Kill(); } catch { }
         }
     }
 
@@ -861,6 +1025,7 @@ namespace Pour
     {
         public static string ToolsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "tools", "danser");
         public static string CachedSongsDir => Path.Combine(ToolsDir, "songs");
+        public static string CachedSkinsDir => Path.Combine(ToolsDir, "skins");
         const string ReleaseApi = "https://api.github.com/repos/Wieku/danser-go/releases/latest";
         public const string CatboyMd5Prefix = "https://catboy.best/api/v2/md5/";
         public const string OsuDirectMd5Prefix = "https://osu.direct/api/v2/md5/";
@@ -1163,7 +1328,8 @@ namespace Pour
                 string stableRoot = OsuPaths.DetectStableRoot(st.OsuStableDir);
                 string lazerRoot = OsuPaths.DetectLazerRoot(st.OsuLazerDir);
                 string songsDir = OsuPaths.ResolveSongsDir(st.OsuStableDir);
-                string skinsDir = OsuPaths.ResolveSkinsDir(st.OsuStableDir);
+                OsuPaths.EnsureSkinExtracted(st.OsuSkin, stableRoot, CachedSkinsDir);
+                string skinsDir = OsuPaths.ResolveSkinsDirForSkin(st.OsuStableDir, CachedSkinsDir, st.OsuSkin);
 
                 if (!Tools.FfmpegReady)
                     await Tools.EnsureFfmpegAsync(msg => progress(msg, -1));

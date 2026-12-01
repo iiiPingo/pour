@@ -182,8 +182,16 @@ namespace Pour
             Directory.CreateDirectory(stableReplays);
             Directory.CreateDirectory(Path.Combine(stableSkins, "WhiteCat"));
             Directory.CreateDirectory(Path.Combine(stableSkins, "Aristia"));
+            Directory.CreateDirectory(Path.Combine(stableSkins, "User")); // empty placeholder folder (must be ignored)
+            File.WriteAllText(Path.Combine(stableSkins, "WhiteCat", "skin.ini"), "[General]\nName: WhiteCat\n");
+            File.WriteAllBytes(Path.Combine(stableSkins, "Aristia", "hitnormal.wav"), new byte[] { 1, 2, 3 });
             Directory.CreateDirectory(Path.Combine(stableRoot, "Songs"));
             Directory.CreateDirectory(lazerExports);
+
+            string cachedSkinsTestDir = Path.Combine(tmp, "cached-skins");
+            byte[] oskZip = MakeStoredZipBytes("skin.ini", Encoding.UTF8.GetBytes("[General]\nName: SampleLazer\n"));
+            File.WriteAllBytes(Path.Combine(stableSkins, "DroppedPack.osk"), oskZip);
+            File.WriteAllBytes(Path.Combine(tmp, "ImportedSkin.osk"), oskZip);
 
             string sOld = Path.Combine(stableReplays, "stable_old.osr");
             string sNew = Path.Combine(stableReplays, "stable_new.osr");
@@ -206,8 +214,19 @@ namespace Pour
             Check("scan Both switches when Stable is newer",
                 OsuPaths.FindNewestReplay(OsuSource.Both, stableRoot, lazerRoot, out var f4) == sNew && f4 == OsuSource.Stable);
 
-            var skins = OsuPaths.ListSkins(stableRoot);
-            Check("skins include Default and sorted folders", skins.Count == 3 && skins[0] == "Default" && skins[1] == "Aristia" && skins[2] == "WhiteCat");
+            var skins = OsuPaths.ListSkins(stableRoot, cachedSkinsTestDir);
+            Check("skins exclude empty User folder and include valid folders plus .osk files",
+                skins.Count == 4 && skins[0] == "Default" && skins[1] == "Aristia" && skins[2] == "DroppedPack" && skins[3] == "WhiteCat"
+                && !skins.Contains("User"));
+
+            string importedName = OsuPaths.ImportOskSkin(Path.Combine(tmp, "ImportedSkin.osk"), cachedSkinsTestDir);
+            var skinsAfterImport = OsuPaths.ListSkins(stableRoot, cachedSkinsTestDir);
+            Check("ImportOskSkin extracts skin assets and lists imported skin",
+                importedName == "ImportedSkin"
+                && File.Exists(Path.Combine(cachedSkinsTestDir, "ImportedSkin", "skin.ini"))
+                && skinsAfterImport.Contains("ImportedSkin")
+                && OsuPaths.ResolveSkinsDirForSkin(stableRoot, cachedSkinsTestDir, "ImportedSkin") == cachedSkinsTestDir
+                && OsuPaths.ResolveSkinsDirForSkin(stableRoot, cachedSkinsTestDir, "WhiteCat") == stableSkins);
 
             // 3. danser-go settings & args + Compact Discord + NVENC fallback
             var opt = new OsuRenderOptions
@@ -597,9 +616,35 @@ namespace Pour
             Check("Render & open state tracks openWhenDone flag", p.OsuOpenWhenDoneForTest);
             Check("Render & open finishes and clears flag", p.FinishRenderIntentForTest() && !p.OsuOpenWhenDoneForTest);
 
-            // Render as link flow: render -> upload -> clipboard link + UI finish state
+            // Post Render & open: Copy link uploads once, caches URL, second click copies cached URL without re-uploading
             string testRendered = Path.Combine(dir, "mock-render.mp4");
             File.WriteAllBytes(testRendered, new byte[] { 0, 1, 2, 3 });
+            p.SetFinishedRenderForTest(testRendered, null);
+            SavePage(p, Path.Combine(dir, "osu-open-done.png"), NavPage.Osu);
+            int uploadCalls = 0;
+            string clip1 = null, clip2 = null;
+            string link1 = p.CopyOrUploadLinkAsync(
+                (endpoint, file, fields, prog, ct) =>
+                {
+                    uploadCalls++;
+                    return System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/cached1.mp4");
+                },
+                txt => { clip1 = txt; return true; },
+                CancellationToken.None).GetAwaiter().GetResult();
+            string link2 = p.CopyOrUploadLinkAsync(
+                (endpoint, file, fields, prog, ct) =>
+                {
+                    uploadCalls++;
+                    return System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/should-not-upload-twice.mp4");
+                },
+                txt => { clip2 = txt; return true; },
+                CancellationToken.None).GetAwaiter().GetResult();
+            Check("Copy link uploads once after Render & open and reuses cached URL on repeat clicks",
+                uploadCalls == 1 && link1 == "https://files.catbox.moe/cached1.mp4"
+                && link2 == link1 && clip1 == link1 && clip2 == link1
+                && p.OsuUploadedUrlForTest == link1);
+
+            // Render as link flow: render -> upload -> clipboard link + UI finish state
             string clipboardLink = null;
             p.RunRenderAsLinkForTestAsync(testRendered,
                 (endpoint, file, fields, prog, ct) => System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/test99.mp4"),
