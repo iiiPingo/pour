@@ -364,6 +364,19 @@ namespace Pour
             catch (Exception ex) { Log.Crash(ex); return false; }
         }
 
+        public bool CopyTextToClipboard(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            ignoreClipUntil = DateTime.Now.AddSeconds(2);
+            lastClip = text;
+            for (int i = 0; i < 4; i++)
+            {
+                try { Clipboard.SetText(text); return true; }
+                catch (Exception ex) { if (i == 3) Log.Crash(ex); else Thread.Sleep(30); }
+            }
+            return false;
+        }
+
         public void ShowInFolder(Job j) => ShowFileInFolder(j.FilePath);
 
         public void ChangeFolder()

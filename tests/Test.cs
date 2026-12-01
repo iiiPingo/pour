@@ -177,6 +177,7 @@ namespace Pour
             Directory.CreateDirectory(stableReplays);
             Directory.CreateDirectory(Path.Combine(stableSkins, "WhiteCat"));
             Directory.CreateDirectory(Path.Combine(stableSkins, "Aristia"));
+            Directory.CreateDirectory(Path.Combine(stableRoot, "Songs"));
             Directory.CreateDirectory(lazerExports);
 
             string sOld = Path.Combine(stableReplays, "stable_old.osr");
@@ -223,6 +224,80 @@ namespace Pour
             var dArgs = DanserConfig.BuildArgs(opt.ReplayPath, "pour", opt.OutputName);
             Check("danser args include replay/settings/out/record",
                 dArgs.Contains("-replay=" + sNew) && dArgs.Contains("-settings=pour") && dArgs.Contains("-out=play") && dArgs.Contains("-record"));
+
+            var unsafeOutArgs = DanserConfig.BuildArgs(sNew, "pour", @"C:\Users\Anas\Desktop\bad:name.mp4");
+            string outArg = unsafeOutArgs.FirstOrDefault(a => a.StartsWith("-out="));
+            Check("-out strips drive path and extension to safe base filename",
+                outArg == "-out=bad_name" && !outArg.Contains(":") && !outArg.Contains("\\") && !outArg.Contains(".mp4"));
+
+            string fakeDanserDir = Path.Combine(tmp, "tools", "danser");
+            string fakeFfmpegDir = Path.Combine(tmp, "tools", "ffmpeg");
+            var psi = DanserConfig.BuildProcessStartInfo(Path.Combine(fakeDanserDir, "danser-cli.exe"), fakeDanserDir, fakeFfmpegDir, sNew, "pour", @"D:\dir\clip.mp4");
+            Check("danser ProcessStartInfo WorkingDirectory and PATH include danser and ffmpeg dirs",
+                psi.WorkingDirectory == fakeDanserDir
+                && (psi.EnvironmentVariables["PATH"] ?? "").StartsWith(fakeFfmpegDir, StringComparison.OrdinalIgnoreCase)
+                && psi.Arguments.Contains("-out=clip"));
+
+            string jsonLazer = DanserConfig.BuildSettingsJson(new OsuRenderOptions
+            {
+                Source = OsuSource.Lazer,
+                SongsDir = OsuPaths.ResolveSongsDir(stableRoot),
+                SkinsDir = OsuPaths.ResolveSkinsDir(stableRoot),
+                LazerRoot = lazerRoot
+            }, false);
+            var genLazer = MiniJson.ParseObject(jsonLazer)["General"] as System.Collections.Generic.Dictionary<string, object>;
+            Check("Lazer replay still points General.OsuSongsDir and OsuSkinsDir to resolved Songs/Skins",
+                genLazer.ContainsKey("OsuSongsDir")
+                && genLazer.ContainsKey("OsuSkinsDir")
+                && Equals(genLazer["OsuSongsDir"], OsuPaths.StableSongsDir(stableRoot))
+                && Equals(genLazer["OsuSkinsDir"], OsuPaths.StableSkinsDir(stableRoot))
+                && !genLazer.ContainsKey("OsuLazerDir")
+                && OsuPaths.ResolveSongsDir(Path.Combine(stableRoot, "Songs")) == OsuPaths.StableSongsDir(stableRoot));
+
+            Check("FindRenderedMp4 falls back to danser videos folder when configured dir empty",
+                TestFindMp4InVideos(tmp));
+
+            string sampleLog = "[out] Loading beatmap\n[err] Beatmap MD5 1234abcd not found in Songs directory\n";
+            Check("ExtractErrorReason surfaces real danser error line",
+                OsuEngine.ExtractErrorReason(sampleLog, 1).Contains("Beatmap MD5 1234abcd not found"));
+            Check("ExtractErrorReason ignores Progress lines and finds real failure",
+                OsuEngine.ExtractErrorReason("[out] Progress: 99%\n[err] panic: unable to open encoder", 2).Contains("panic: unable to open encoder"));
+
+            // NVENC-to-libx264 retry logic (both non-zero throw and null MP4)
+            int nvAttemptsThrow = 0;
+            string resAfterThrow = OsuEngine.RunWithNvencFallbackAsync<string>(true, System.Threading.CancellationToken.None, useNvenc =>
+            {
+                nvAttemptsThrow++;
+                if (useNvenc) throw new Exception("h264_nvenc exited code 1");
+                return System.Threading.Tasks.Task.FromResult("cpu-ok.mp4");
+            }).GetAwaiter().GetResult();
+            Check("NVENC non-zero failure retries once with CPU libx264", nvAttemptsThrow == 2 && resAfterThrow == "cpu-ok.mp4");
+
+            int nvAttemptsEmpty = 0;
+            string resAfterEmpty = OsuEngine.RunWithNvencFallbackAsync<string>(true, System.Threading.CancellationToken.None, useNvenc =>
+            {
+                nvAttemptsEmpty++;
+                return System.Threading.Tasks.Task.FromResult(useNvenc ? null : "cpu-fallback.mp4");
+            }).GetAwaiter().GetResult();
+            Check("NVENC missing MP4 retries once with CPU libx264", nvAttemptsEmpty == 2 && resAfterEmpty == "cpu-fallback.mp4");
+
+            // Catbox + Litterbox upload & fallback logic
+            string fakeMp4 = Path.Combine(tmp, "upload-test.mp4");
+            File.WriteAllBytes(fakeMp4, new byte[] { 1, 2, 3, 4 });
+            string catUrl = OsuEngine.UploadVideoAsync(fakeMp4, null, System.Threading.CancellationToken.None,
+                (endpoint, file, fields, prog, ct) => System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/abc123.mp4")).GetAwaiter().GetResult();
+            Check("UploadVideoAsync returns direct Catbox mp4 URL", catUrl == "https://files.catbox.moe/abc123.mp4");
+
+            string fallbackEndpoint = null;
+            string litUrl = OsuEngine.UploadVideoAsync(fakeMp4, null, System.Threading.CancellationToken.None,
+                (endpoint, file, fields, prog, ct) =>
+                {
+                    if (endpoint == OsuEngine.CatboxApiUrl) throw new Exception("Catbox 503");
+                    fallbackEndpoint = endpoint;
+                    return System.Threading.Tasks.Task.FromResult("https://litter.catbox.moe/xyz789.mp4");
+                }).GetAwaiter().GetResult();
+            Check("UploadVideoAsync falls back to Litterbox when Catbox fails",
+                fallbackEndpoint == OsuEngine.LitterboxApiUrl && litUrl == "https://litter.catbox.moe/xyz789.mp4");
 
             string jsonNvenc = DanserConfig.BuildSettingsJson(opt, true);
             var parsed = MiniJson.ParseObject(jsonNvenc);
@@ -391,7 +466,7 @@ namespace Pour
             app.RefreshAppearance();
             Check("osu! Mode switches active accent to pink", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb());
             Check("osu! Mode shows slim collapsed rail by default",
-                p.NavWForTest >= Sc(48) && p.NavWForTest <= Sc(52) && p.Width == Sc(50) + Sc(432));
+                p.NavWForTest >= Sc(48) && p.NavWForTest <= Sc(54) && p.Width == p.CollapsedNavWForTest + Sc(432));
             p.SetReplayForTest(new OsuReplay
             {
                 FilePath = @"C:\osu!\Replays\Anas -xi - FREEDOM DiVE [FOUR DIMENSIONS] (2026-12-01).osr",
@@ -414,10 +489,35 @@ namespace Pour
             Check("Render & open state tracks openWhenDone flag", p.OsuOpenWhenDoneForTest);
             Check("Render & open finishes and clears flag", p.FinishRenderIntentForTest() && !p.OsuOpenWhenDoneForTest);
 
+            // Render as link flow: render -> upload -> clipboard link + UI finish state
+            string testRendered = Path.Combine(dir, "mock-render.mp4");
+            File.WriteAllBytes(testRendered, new byte[] { 0, 1, 2, 3 });
+            string clipboardLink = null;
+            p.RunRenderAsLinkForTestAsync(testRendered,
+                (endpoint, file, fields, prog, ct) => System.Threading.Tasks.Task.FromResult("https://files.catbox.moe/test99.mp4"),
+                copied => clipboardLink = copied).GetAwaiter().GetResult();
+            Check("Render as link sets link status and copies URL",
+                clipboardLink == "https://files.catbox.moe/test99.mp4"
+                && p.OsuUploadedUrlForTest == "https://files.catbox.moe/test99.mp4"
+                && p.OsuStatusForTest.StartsWith("Link copied"));
+            SavePage(p, Path.Combine(dir, "osu-link-done.png"), NavPage.Osu);
+
+            // Sidebar animation interpolation & bounds (ease-out cubic 0..180ms)
+            float nav0 = p.CollapsedNavWForTest, nav1 = p.ExpandedNavWForTest;
+            float wStart = PourPanel.InterpolateNavWidth(nav0, nav1, 0);
+            float wMid = PourPanel.InterpolateNavWidth(nav0, nav1, PourPanel.NavAnimDurationMs * 0.5);
+            float wEnd = PourPanel.InterpolateNavWidth(nav0, nav1, PourPanel.NavAnimDurationMs);
+            float wRevMid = PourPanel.InterpolateNavWidth(nav1, nav0, PourPanel.NavAnimDurationMs * 0.5);
+            Check("Sidebar animation ease-out cubic stays within bounds and settles cleanly",
+                Math.Abs(wStart - nav0) < 0.01f
+                && wMid > (nav0 + nav1) * 0.5f && wMid < nav1
+                && Math.Abs(wEnd - nav1) < 0.01f
+                && wRevMid < (nav0 + nav1) * 0.5f && wRevMid > nav0);
+
             // Expanded sidebar state
             st.NavExpanded = true;
             p.Relayout();
-            Check("Expanded sidebar widens nav rail with labels", p.NavWForTest == Sc(148) && p.Width == Sc(148) + Sc(432));
+            Check("Expanded sidebar widens nav rail with labels", p.NavWForTest == p.ExpandedNavWForTest && p.Width == p.ExpandedNavWForTest + Sc(432));
             SavePage(p, Path.Combine(dir, "osu-expanded.png"), NavPage.Osu);
 
             st.NavExpanded = false;
@@ -443,6 +543,18 @@ namespace Pour
             app.RefreshAppearance();
             Check("turning osu! Mode off hides sidebar and restores terracotta",
                 p.NavWForTest == 0 && p.Width == Sc(412) && Theme.Accent.ToArgb() == Theme.DefaultAccent.ToArgb());
+        }
+
+        static bool TestFindMp4InVideos(string tmp)
+        {
+            string cfgOut = Path.Combine(tmp, "empty-out");
+            string vidDir = Path.Combine(tmp, "danser-vid", "videos");
+            Directory.CreateDirectory(cfgOut);
+            Directory.CreateDirectory(vidDir);
+            string file = Path.Combine(vidDir, "my-play.mp4");
+            File.WriteAllBytes(file, new byte[] { 1, 2, 3 });
+            string found = OsuEngine.FindRenderedMp4(cfgOut, vidDir, "my-play", DateTime.UtcNow.AddSeconds(-5));
+            return found != null && found.Equals(file, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

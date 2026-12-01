@@ -345,6 +345,49 @@ namespace Pour
         public static string StableSkinsDir(string stableRoot) => string.IsNullOrWhiteSpace(stableRoot) ? null : Path.Combine(stableRoot, "Skins");
         public static string LazerExportsDir(string lazerRoot) => string.IsNullOrWhiteSpace(lazerRoot) ? null : Path.Combine(lazerRoot, "exports");
 
+        public static string ResolveSongsDir(string stableOverride = null)
+        {
+            if (!string.IsNullOrWhiteSpace(stableOverride) && Directory.Exists(stableOverride))
+            {
+                string trimmed = stableOverride.Trim().TrimEnd('\\', '/');
+                if (Path.GetFileName(trimmed).Equals("Songs", StringComparison.OrdinalIgnoreCase))
+                    return trimmed;
+                string sub = Path.Combine(trimmed, "Songs");
+                if (Directory.Exists(sub)) return sub;
+                // User may have selected a custom flat Songs folder directly
+                try
+                {
+                    if (!Directory.Exists(Path.Combine(trimmed, "Replays"))
+                        && !File.Exists(Path.Combine(trimmed, "osu!.exe"))
+                        && Directory.EnumerateDirectories(trimmed).Any())
+                        return trimmed;
+                }
+                catch { }
+            }
+            string root = DetectStableRoot(stableOverride);
+            string songs = StableSongsDir(root);
+            return !string.IsNullOrWhiteSpace(songs) && Directory.Exists(songs) ? songs : null;
+        }
+
+        public static string ResolveSkinsDir(string stableOverride = null)
+        {
+            if (!string.IsNullOrWhiteSpace(stableOverride) && Directory.Exists(stableOverride))
+            {
+                string trimmed = stableOverride.Trim().TrimEnd('\\', '/');
+                string sub = Path.Combine(trimmed, "Skins");
+                if (Directory.Exists(sub)) return sub;
+                string parent = Path.GetDirectoryName(trimmed);
+                if (!string.IsNullOrEmpty(parent))
+                {
+                    string pSkins = Path.Combine(parent, "Skins");
+                    if (Directory.Exists(pSkins)) return pSkins;
+                }
+            }
+            string root = DetectStableRoot(stableOverride);
+            string skins = StableSkinsDir(root);
+            return !string.IsNullOrWhiteSpace(skins) && Directory.Exists(skins) ? skins : null;
+        }
+
         public static OsuSource DefaultSource(string stableOverride = null, string lazerOverride = null)
         {
             bool stable = DetectStableRoot(stableOverride) != null;
@@ -613,6 +656,8 @@ namespace Pour
         public OsuSource Source = OsuSource.Stable;
         public string StableRoot;
         public string LazerRoot;
+        public string SongsDir;
+        public string SkinsDir;
         public string Skin = "Default";
         public OsuQuality Quality = OsuQuality.P1080_60;
         public int Dim = 85;
@@ -634,17 +679,12 @@ namespace Pour
             var root = MiniJson.ParseObject(baseDefaultJson);
 
             var gen = MiniJson.EnsureObj(root, "General");
-            if (!string.IsNullOrWhiteSpace(opt.StableRoot))
-            {
-                string songs = OsuPaths.StableSongsDir(opt.StableRoot);
-                string skins = OsuPaths.StableSkinsDir(opt.StableRoot);
-                if (!string.IsNullOrWhiteSpace(songs)) gen["OsuSongsDir"] = songs;
-                if (!string.IsNullOrWhiteSpace(skins)) gen["OsuSkinsDir"] = skins;
-            }
-            if (opt.Source == OsuSource.Lazer && !string.IsNullOrWhiteSpace(opt.LazerRoot))
-                gen["OsuLazerDir"] = opt.LazerRoot;
-            else if (!string.IsNullOrWhiteSpace(opt.LazerRoot) && opt.Source == OsuSource.Both)
-                gen["OsuLazerDir"] = opt.LazerRoot;
+            string songs = !string.IsNullOrWhiteSpace(opt.SongsDir) ? opt.SongsDir : OsuPaths.StableSongsDir(opt.StableRoot);
+            string skins = !string.IsNullOrWhiteSpace(opt.SkinsDir) ? opt.SkinsDir : OsuPaths.StableSkinsDir(opt.StableRoot);
+            if (!string.IsNullOrWhiteSpace(songs)) gen["OsuSongsDir"] = songs;
+            if (!string.IsNullOrWhiteSpace(skins)) gen["OsuSkinsDir"] = skins;
+            // danser-go cannot read lazer's client.realm database; always clear OsuLazerDir so it uses extracted Songs folders
+            gen.Remove("OsuLazerDir");
 
             var audio = MiniJson.EnsureObj(root, "Audio");
             double vol = Math.Max(0, Math.Min(100, opt.Volume)) / 100.0;
@@ -677,6 +717,7 @@ namespace Pour
             rec["FrameWidth"] = w;
             rec["FrameHeight"] = h;
             rec["FPS"] = 60;
+            rec["Container"] = "mp4";
             rec["Encoder"] = useNvenc ? "h264_nvenc" : "libx264";
             rec["PixelFormat"] = "yuv420p";
             if (!string.IsNullOrWhiteSpace(opt.OutputDir)) rec["OutputDir"] = opt.OutputDir;
@@ -726,27 +767,73 @@ namespace Pour
             return MiniJson.Write(root);
         }
 
+        public static string SanitizeOutName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "osu-play";
+            // Always strip any drive/directory prefix and .mp4 extension; danser -out accepts base name only
+            string name = raw.Trim();
+            int slash = Math.Max(name.LastIndexOf('\\'), name.LastIndexOf('/'));
+            if (slash >= 0) name = name.Substring(slash + 1);
+            if (name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4);
+            foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+            name = name.Replace(":", "_").Trim().TrimEnd('.');
+            if (name.Length > 100) name = name.Substring(0, 100).Trim();
+            return name.Length == 0 ? "osu-play" : name;
+        }
+
         public static List<string> BuildArgs(string replayPath, string settingsName, string outputBaseName)
         {
+            string safeOut = SanitizeOutName(outputBaseName);
             return new List<string>
             {
                 "-replay=" + replayPath,
                 "-settings=" + settingsName,
-                "-out=" + outputBaseName,
+                "-out=" + safeOut,
                 "-record",
                 "-preciseprogress",
                 "-noupdatecheck"
             };
         }
 
+        public static ProcessStartInfo BuildProcessStartInfo(string danserExe, string danserDir, string ffmpegDir, string replayPath, string settingsName, string outputBaseName)
+        {
+            string args = string.Join(" ", BuildArgs(replayPath, settingsName, outputBaseName).Select(Q));
+            var psi = new ProcessStartInfo(danserExe, args)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+                WorkingDirectory = danserDir
+            };
+            string oldPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+            if (!string.IsNullOrWhiteSpace(ffmpegDir))
+                psi.EnvironmentVariables["PATH"] = ffmpegDir + (oldPath.Length > 0 ? ";" + oldPath : "");
+            return psi;
+        }
+
         public static string SafeOutputBaseName(OsuReplay replay)
         {
             string raw = replay != null ? Path.GetFileNameWithoutExtension(replay.FilePath ?? "") : "osu-play";
-            if (string.IsNullOrWhiteSpace(raw)) raw = "osu-play";
-            foreach (char c in Path.GetInvalidFileNameChars()) raw = raw.Replace(c, '_');
-            raw = raw.Trim();
-            if (raw.Length > 100) raw = raw.Substring(0, 100).Trim();
-            return raw.Length == 0 ? "osu-play" : raw;
+            return SanitizeOutName(raw);
+        }
+
+        static string Q(string a)
+        {
+            if (a.Length > 0 && a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return a;
+            var sb = new StringBuilder("\"");
+            int bs = 0;
+            foreach (char c in a)
+            {
+                if (c == '\\') { bs++; continue; }
+                if (c == '"') { sb.Append('\\', bs * 2 + 1); sb.Append('"'); bs = 0; continue; }
+                sb.Append('\\', bs); bs = 0; sb.Append(c);
+            }
+            sb.Append('\\', bs * 2);
+            sb.Append('"');
+            return sb.ToString();
         }
 
         public static string FreeMp4Path(string folder, string baseName)
@@ -775,8 +862,140 @@ namespace Pour
         static bool cancelRequested;
         static bool? nvencSupported;
 
+        public static readonly object CancelUploadSentinel = new object();
+        public const long CatboxMaxBytes = 200L * 1024L * 1024L;
+        public const string CatboxApiUrl = "https://catbox.moe/user/api.php";
+        public const string LitterboxApiUrl = "https://litterbox.catbox.moe/resources/internals/api.php";
+
         public static bool IsBusy { get; private set; }
         public static bool IsRendering { get; private set; }
+
+        public static void SetBusyForTest(bool busy) => IsBusy = busy;
+
+        public static bool IsValidUploadUrl(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string t = text.Trim();
+            return Uri.TryCreate(t, UriKind.Absolute, out var u)
+                && (u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
+                    || u.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static async Task<string> UploadVideoAsync(
+            string filePath,
+            Action<string, double> progress,
+            CancellationToken ct,
+            Func<string, string, IReadOnlyDictionary<string, string>, Action<double>, CancellationToken, Task<string>> postMultipart = null)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                throw new FileNotFoundException("Rendered MP4 file not found.", filePath);
+
+            bool ownBusy = !IsBusy;
+            if (ownBusy) IsBusy = true;
+            try
+            {
+                var sender = postMultipart ?? PostMultipartFileAsync;
+                long size = new FileInfo(filePath).Length;
+                string url = null;
+
+                if (size <= CatboxMaxBytes)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("Uploading to Catbox…", 0);
+                    try
+                    {
+                        var fields = new Dictionary<string, string> { { "reqtype", "fileupload" } };
+                        string res = await sender(CatboxApiUrl, filePath, fields,
+                            p => progress?.Invoke(p >= 0 ? "Uploading to Catbox · " + (int)(p * 100) + "%" : "Uploading to Catbox…", p), ct);
+                        if (IsValidUploadUrl(res)) url = res.Trim();
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { url = null; }
+                }
+
+                if (url == null)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke(size > CatboxMaxBytes ? "File over 200 MB, uploading to Litterbox…" : "Catbox failed, trying Litterbox…", 0);
+                    var fields = new Dictionary<string, string> { { "reqtype", "fileupload" }, { "time", "72h" } };
+                    string res = await sender(LitterboxApiUrl, filePath, fields,
+                        p => progress?.Invoke(p >= 0 ? "Uploading to Litterbox · " + (int)(p * 100) + "%" : "Uploading to Litterbox…", p), ct);
+                    if (!IsValidUploadUrl(res))
+                        throw new Exception("Upload failed: host did not return a valid link.");
+                    url = res.Trim();
+                }
+
+                return url;
+            }
+            finally
+            {
+                if (ownBusy) IsBusy = false;
+            }
+        }
+
+        static async Task<string> PostMultipartFileAsync(
+            string endpoint,
+            string filePath,
+            IReadOnlyDictionary<string, string> fields,
+            Action<double> onProgress,
+            CancellationToken ct)
+        {
+            string boundary = "----PourBoundary" + Guid.NewGuid().ToString("N");
+            var prefix = new StringBuilder();
+            if (fields != null)
+            {
+                foreach (var kv in fields)
+                {
+                    prefix.Append("--").Append(boundary).Append("\r\n");
+                    prefix.Append("Content-Disposition: form-data; name=\"").Append(kv.Key).Append("\"\r\n\r\n");
+                    prefix.Append(kv.Value).Append("\r\n");
+                }
+            }
+            string safeName = Path.GetFileName(filePath).Replace("\"", "_");
+            prefix.Append("--").Append(boundary).Append("\r\n");
+            prefix.Append("Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"").Append(safeName).Append("\"\r\n");
+            prefix.Append("Content-Type: video/mp4\r\n\r\n");
+
+            byte[] head = Encoding.UTF8.GetBytes(prefix.ToString());
+            byte[] tail = Encoding.UTF8.GetBytes("\r\n--" + boundary + "--\r\n");
+            long fileLen = new FileInfo(filePath).Length;
+            long totalLen = head.Length + fileLen + tail.Length;
+
+            var req = (HttpWebRequest)WebRequest.Create(endpoint);
+            req.Method = "POST";
+            req.UserAgent = "Pour/1.0";
+            req.ContentType = "multipart/form-data; boundary=" + boundary;
+            req.AllowWriteStreamBuffering = false;
+            req.SendChunked = false;
+            req.ContentLength = totalLen;
+            req.Timeout = 300000;
+            req.ReadWriteTimeout = 300000;
+
+            using (ct.Register(() => { try { req.Abort(); } catch { } }))
+            {
+                using (var reqStream = await req.GetRequestStreamAsync())
+                {
+                    await reqStream.WriteAsync(head, 0, head.Length, ct);
+                    byte[] buf = new byte[65536];
+                    long sent = 0;
+                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, buf.Length, true))
+                    {
+                        int n;
+                        while ((n = await fs.ReadAsync(buf, 0, buf.Length, ct)) > 0)
+                        {
+                            await reqStream.WriteAsync(buf, 0, n, ct);
+                            sent += n;
+                            if (fileLen > 0) onProgress?.Invoke(Math.Max(0, Math.Min(1, (double)sent / fileLen)));
+                        }
+                    }
+                    await reqStream.WriteAsync(tail, 0, tail.Length, ct);
+                }
+
+                using (var resp = (HttpWebResponse)await req.GetResponseAsync())
+                using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    return (await rd.ReadToEndAsync()).Trim();
+            }
+        }
 
         public static string FindExe()
         {
@@ -917,6 +1136,8 @@ namespace Pour
             catch { nvencSupported = false; return false; }
         }
 
+        public static string DanserLastLogPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "danser-last.log");
+
         public static async Task<string> RenderAsync(OsuReplay replay, Settings st, Action<string, double> progress, CancellationTokenSource cts)
         {
             if (IsBusy) throw new InvalidOperationException("A render is already running.");
@@ -927,6 +1148,13 @@ namespace Pour
 
             try
             {
+                string stableRoot = OsuPaths.DetectStableRoot(st.OsuStableDir);
+                string lazerRoot = OsuPaths.DetectLazerRoot(st.OsuLazerDir);
+                string songsDir = OsuPaths.ResolveSongsDir(st.OsuStableDir);
+                string skinsDir = OsuPaths.ResolveSkinsDir(st.OsuStableDir);
+                if (string.IsNullOrWhiteSpace(songsDir) || !Directory.Exists(songsDir))
+                    throw new InvalidOperationException("No osu! Songs folder found. Click Folder next to osu! Source to pick your osu! or Songs folder.");
+
                 if (!Tools.FfmpegReady)
                     await Tools.EnsureFfmpegAsync(msg => progress(msg, -1));
                 cts.Token.ThrowIfCancellationRequested();
@@ -943,8 +1171,6 @@ namespace Pour
                 Directory.CreateDirectory(tempDir);
                 IsRendering = true;
 
-                string stableRoot = OsuPaths.DetectStableRoot(st.OsuStableDir);
-                string lazerRoot = OsuPaths.DetectLazerRoot(st.OsuLazerDir);
                 OsuSource src = replay.SourceHint ?? OsuPaths.ParseSource(st.OsuSource, OsuPaths.DefaultSource(st.OsuStableDir, st.OsuLazerDir));
                 string baseName = DanserConfig.SafeOutputBaseName(replay);
 
@@ -954,6 +1180,8 @@ namespace Pour
                     Source = src,
                     StableRoot = stableRoot,
                     LazerRoot = lazerRoot,
+                    SongsDir = songsDir,
+                    SkinsDir = skinsDir,
                     Skin = st.OsuSkin,
                     Quality = OsuPaths.ParseQuality(st.OsuQuality),
                     Dim = st.OsuDim,
@@ -968,16 +1196,15 @@ namespace Pour
                 progress("Checking GPU encoder…", -1);
                 bool tryNvenc = await Task.Run(() => ProbeNvenc(ffmpegExe), cts.Token);
 
-                string renderedFile = await RunDanserOnceAsync(danserExe, danserDir, opt, tryNvenc, progress, cts.Token);
-                if (renderedFile == null && tryNvenc && !cancelRequested && !cts.IsCancellationRequested)
-                {
-                    nvencSupported = false;
-                    progress("NVENC unavailable, falling back to CPU (libx264)…", -1);
-                    renderedFile = await RunDanserOnceAsync(danserExe, danserDir, opt, false, progress, cts.Token);
-                }
+                string renderedFile = await RunWithNvencFallbackAsync(
+                    tryNvenc,
+                    cts.Token,
+                    useNvenc => RunDanserOnceAsync(danserExe, danserDir, opt, useNvenc, progress, cts.Token),
+                    () => progress("NVENC failed, retrying with CPU (libx264)…", -1));
+
                 cts.Token.ThrowIfCancellationRequested();
                 if (string.IsNullOrEmpty(renderedFile) || !File.Exists(renderedFile))
-                    throw new Exception("Render finished without producing an MP4 file.");
+                    throw new Exception("danser-go exited without producing an MP4. See danser-last.log.");
 
                 Directory.CreateDirectory(st.Folder);
                 string dest = DanserConfig.FreeMp4Path(st.Folder, baseName);
@@ -992,6 +1219,30 @@ namespace Pour
             }
         }
 
+        public static async Task<T> RunWithNvencFallbackAsync<T>(
+            bool tryNvenc,
+            CancellationToken ct,
+            Func<bool, Task<T>> runAttempt,
+            Action onFallback = null) where T : class
+        {
+            if (tryNvenc)
+            {
+                try
+                {
+                    T res = await runAttempt(true);
+                    if (res != null) return res;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { Log.Crash(ex); }
+
+                ct.ThrowIfCancellationRequested();
+                nvencSupported = false;
+                onFallback?.Invoke();
+            }
+
+            return await runAttempt(false);
+        }
+
         static async Task<string> RunDanserOnceAsync(string danserExe, string danserDir, OsuRenderOptions opt, bool useNvenc, Action<string, double> progress, CancellationToken ct)
         {
             string settingsDir = Path.Combine(danserDir, "settings");
@@ -1003,30 +1254,18 @@ namespace Pour
             string profilePath = Path.Combine(settingsDir, profileName + ".json");
             File.WriteAllText(profilePath, DanserConfig.BuildSettingsJson(opt, useNvenc, baseJson), Encoding.UTF8);
 
-            string args = string.Join(" ", DanserConfig.BuildArgs(opt.ReplayPath, profileName, opt.OutputName).Select(Q));
-            var psi = new ProcessStartInfo(danserExe, args)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = danserDir
-            };
-            string oldPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-            psi.EnvironmentVariables["PATH"] = Tools.FfmpegDir + ";" + oldPath;
-
-            var tail = new StringBuilder();
+            var psi = DanserConfig.BuildProcessStartInfo(danserExe, danserDir, Tools.FfmpegDir, opt.ReplayPath, profileName, opt.OutputName);
+            var fullLog = new StringBuilder();
             string encLabel = useNvenc ? "NVENC" : "CPU";
+            DateTime startedUtc = DateTime.UtcNow.AddSeconds(-2);
             progress("Rendering (" + encLabel + ")…", 0);
 
             int code = await Task.Run(() =>
             {
                 using (var p = new Process { StartInfo = psi })
                 {
-                    p.OutputDataReceived += (o, e) => { if (e.Data != null) HandleLine(e.Data, encLabel, tail, progress); };
-                    p.ErrorDataReceived += (o, e) => { if (e.Data != null) HandleLine(e.Data, encLabel, tail, progress); };
+                    p.OutputDataReceived += (o, e) => { if (e.Data != null) HandleLine("[out] " + e.Data, e.Data, encLabel, fullLog, progress); };
+                    p.ErrorDataReceived += (o, e) => { if (e.Data != null) HandleLine("[err] " + e.Data, e.Data, encLabel, fullLog, progress); };
                     p.Start();
                     lock (procLock) { activeProc = p; }
                     try
@@ -1041,7 +1280,7 @@ namespace Pour
                                 break;
                             }
                         }
-                        try { p.WaitForExit(1000); } catch { }
+                        try { p.WaitForExit(1500); } catch { }
                         return p.HasExited ? p.ExitCode : -1;
                     }
                     finally
@@ -1051,28 +1290,80 @@ namespace Pour
                 }
             });
 
-            if (ct.IsCancellationRequested || cancelRequested) throw new OperationCanceledException();
-            if (code != 0)
-            {
-                string log = tail.ToString();
-                if (useNvenc && DanserConfig.LooksLikeNvencError(log)) return null;
-                throw new Exception(FirstErrorLine(log) ?? ("danser-go stopped (code " + code + ")"));
-            }
+            string captured;
+            lock (fullLog) captured = fullLog.ToString();
+            WriteDanserLastLog(psi, opt, encLabel, code, captured);
 
-            string outFile = Directory.EnumerateFiles(opt.OutputDir, "*.mp4", SearchOption.AllDirectories).FirstOrDefault();
-            if (outFile == null && useNvenc && DanserConfig.LooksLikeNvencError(tail.ToString())) return null;
+            if (ct.IsCancellationRequested || cancelRequested) throw new OperationCanceledException();
+
+            string videosDir = Path.Combine(danserDir, "videos");
+            string outFile = code == 0 ? FindRenderedMp4(opt.OutputDir, videosDir, opt.OutputName, startedUtc) : null;
+            if (outFile == null)
+            {
+                string reason = ExtractErrorReason(captured, code);
+                var ex = new Exception(reason);
+                Log.Crash(new Exception("danser-go (" + encLabel + ") failed with code " + code + ": " + reason + "\r\nLog: " + DanserLastLogPath));
+                throw ex;
+            }
             return outFile;
         }
 
-        static readonly Regex PctRx = new Regex(@"Progress:\s*(\d{1,3})%", RegexOptions.IgnoreCase);
-        static void HandleLine(string line, string encLabel, StringBuilder tail, Action<string, double> progress)
+        public static string FindRenderedMp4(string configuredOutputDir, string danserVideosDir, string outputBaseName, DateTime startedUtc)
         {
-            lock (tail)
+            string safeBase = DanserConfig.SanitizeOutName(outputBaseName);
+            string exact = safeBase + ".mp4";
+
+            string SearchDir(string dir, bool requireRecent)
             {
-                if (tail.Length > 4000) tail.Remove(0, tail.Length - 2000);
-                tail.AppendLine(line);
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return null;
+                try
+                {
+                    var files = Directory.EnumerateFiles(dir, "*.mp4", SearchOption.AllDirectories)
+                        .Select(f => new FileInfo(f))
+                        .Where(fi => fi.Length > 0 && (!requireRecent || fi.LastWriteTimeUtc >= startedUtc))
+                        .OrderByDescending(fi => fi.Name.Equals(exact, StringComparison.OrdinalIgnoreCase))
+                        .ThenByDescending(fi => fi.Name.StartsWith(safeBase, StringComparison.OrdinalIgnoreCase))
+                        .ThenByDescending(fi => fi.LastWriteTimeUtc)
+                        .ToList();
+                    return files.FirstOrDefault()?.FullName;
+                }
+                catch { return null; }
             }
-            var m = PctRx.Match(line);
+
+            return SearchDir(configuredOutputDir, false) ?? SearchDir(danserVideosDir, true);
+        }
+
+        static void WriteDanserLastLog(ProcessStartInfo psi, OsuRenderOptions opt, string encLabel, int exitCode, string output)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(DanserLastLogPath));
+                var sb = new StringBuilder();
+                sb.AppendLine("Timestamp: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                sb.AppendLine("Encoder: " + encLabel);
+                sb.AppendLine("WorkingDirectory: " + psi.WorkingDirectory);
+                sb.AppendLine("Executable: " + psi.FileName);
+                sb.AppendLine("Arguments: " + psi.Arguments);
+                sb.AppendLine("OsuSongsDir: " + (opt?.SongsDir ?? ""));
+                sb.AppendLine("OsuSkinsDir: " + (opt?.SkinsDir ?? ""));
+                sb.AppendLine("ConfiguredOutputDir: " + (opt?.OutputDir ?? ""));
+                sb.AppendLine("ExitCode: " + exitCode);
+                sb.AppendLine("---- OUTPUT ----");
+                sb.AppendLine(output);
+                File.WriteAllText(DanserLastLogPath, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        static readonly Regex PctRx = new Regex(@"Progress:\s*(\d{1,3})%", RegexOptions.IgnoreCase);
+        static void HandleLine(string logLine, string rawLine, string encLabel, StringBuilder fullLog, Action<string, double> progress)
+        {
+            lock (fullLog)
+            {
+                if (fullLog.Length > 512 * 1024) fullLog.Remove(0, fullLog.Length - 256 * 1024);
+                fullLog.AppendLine(logLine);
+            }
+            var m = PctRx.Match(rawLine);
             if (m.Success && int.TryParse(m.Groups[1].Value, out int pct))
             {
                 double v = Math.Max(0, Math.Min(100, pct)) / 100.0;
@@ -1080,19 +1371,41 @@ namespace Pour
             }
         }
 
-        static string FirstErrorLine(string text)
+        public static string ExtractErrorReason(string text, int exitCode)
         {
-            foreach (var raw in text.Split('\n').Reverse())
+            var lines = (text ?? "")
+                .Split('\n')
+                .Select(r =>
+                {
+                    string s = r.Trim();
+                    if (s.StartsWith("[out] ") || s.StartsWith("[err] ")) s = s.Substring(6).Trim();
+                    return s;
+                })
+                .Where(s => s.Length > 0)
+                .ToList();
+
+            string[] keys = { "panic:", "fatal", "error", "fail", "not found", "doesn't exist", "does not exist", "no such file", "unable to", "could not", "cannot ", "missing", "invalid", "nvenc", "cuda", "exit status", "access is denied" };
+            for (int i = lines.Count - 1; i >= 0; i--)
             {
-                string s = raw.Trim();
-                if (s.Length == 0) continue;
-                if (s.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
-                    || s.IndexOf("panic", StringComparison.OrdinalIgnoreCase) >= 0
-                    || s.IndexOf("fail", StringComparison.OrdinalIgnoreCase) >= 0
-                    || s.IndexOf("could not", StringComparison.OrdinalIgnoreCase) >= 0)
-                    return s.Length > 100 ? s.Substring(0, 100) + "…" : s;
+                string s = lines[i];
+                if (PctRx.IsMatch(s)) continue;
+                foreach (var k in keys)
+                {
+                    if (s.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return s.Length > 140 ? s.Substring(0, 140) + "…" : s;
+                }
             }
-            return null;
+
+            for (int i = lines.Count - 1; i >= 0; i--)
+            {
+                string s = lines[i];
+                if (!PctRx.IsMatch(s))
+                    return s.Length > 140 ? s.Substring(0, 140) + "…" : s;
+            }
+
+            return exitCode == 0
+                ? "danser-go finished without creating an MP4 (see danser-last.log)"
+                : "danser-go exited with code " + exitCode + " (see danser-last.log)";
         }
 
         public static void CancelAndCleanup()
@@ -1118,22 +1431,6 @@ namespace Pour
             lock (procLock) { dir = activeTempDir; activeTempDir = null; }
             if (!string.IsNullOrEmpty(dir))
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
-        }
-
-        static string Q(string a)
-        {
-            if (a.Length > 0 && a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return a;
-            var sb = new StringBuilder("\"");
-            int bs = 0;
-            foreach (char c in a)
-            {
-                if (c == '\\') { bs++; continue; }
-                if (c == '"') { sb.Append('\\', bs * 2 + 1); sb.Append('"'); bs = 0; continue; }
-                sb.Append('\\', bs); bs = 0; sb.Append(c);
-            }
-            sb.Append('\\', bs * 2);
-            sb.Append('"');
-            return sb.ToString();
         }
     }
 }
