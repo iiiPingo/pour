@@ -3,6 +3,13 @@
 <p align="center">A video and audio downloader that lives in the Windows tray. Powered by yt-dlp and ffmpeg.</p>
 <p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
 
+## New in 1.6.0
+
+- New Light theme alongside Dark and OLED black, plus smoother collapsible sidebar navigation and draggable window placement when osu! Mode is turned on.
+- New off-by-default osu! Mode in Settings: automatically grabs the latest osu! standard `.osr` replay (Stable or Lazer), fetches missing beatmaps from public mirrors, and renders crisp Discord-ready MP4s locally using danser-go and Pour's ffmpeg.
+- Render as link and Copy link upload directly to Catbox (with Litterbox fallback) for inline Discord video embeds, with live upload progress and pre-upload size optimization.
+- Skin picker with Lazer `.osk` auto-detection, one-click install for curated minimal skins, Clean play toggle (hitsounds only, hides 50/100/miss and mutes combo break/slider sounds), and `Copy video` to paste clips straight to Discord.
+
 ## New in 1.5
 
 - New "OLED black" switch in Settings: a pure black look, the same as Minibar's OLED theme. It changes right away and is off by default.

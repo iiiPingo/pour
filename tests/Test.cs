@@ -523,6 +523,24 @@ namespace Pour
             catch (OperationCanceledException) { uploadCanceled = true; }
             Check("UploadVideoAsync cancellation aborts immediately", uploadCanceled);
 
+            // Unicode MP4 filenames sanitize safely for multipart Content-Disposition headers
+            string unicodeMp4 = Path.Combine(tmp, "xi - ★ μ's [FOUR DIMENSIONS].mp4");
+            File.WriteAllBytes(unicodeMp4, new byte[1024]);
+            using (var uniHandler = new MockHttpHandler(req =>
+            {
+                if (req.Method == HttpMethod.Post)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("https://files.catbox.moe/unicode1.mp4", Encoding.UTF8, "text/plain") };
+                var hr = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[0]) };
+                hr.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+                return hr;
+            }))
+            {
+                string uniHeaderName = OsuEngine.ToAsciiSafeMp4HeaderName(unicodeMp4);
+                string uniUrl = OsuEngine.UploadVideoAsync(unicodeMp4, null, CancellationToken.None, uniHandler).GetAwaiter().GetResult();
+                Check("Unicode MP4 filename uploads cleanly with ASCII-safe multipart header",
+                    uniHeaderName.EndsWith(".mp4") && !uniHeaderName.Any(ch => ch >= 127) && uniUrl == "https://files.catbox.moe/unicode1.mp4");
+            }
+
             // Pre-upload embed guard (> 25 MB triggers compression args + preserves original MP4)
             DanserConfig.ComputeUploadBitrates(180.0, (long)(20.5 * 1024 * 1024), out int compV, out int compA);
             string compArgs = DanserConfig.BuildUploadCompressArgs(@"C:\in.mp4", @"C:\out.mp4", compV, compA);

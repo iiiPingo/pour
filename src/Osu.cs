@@ -1599,6 +1599,19 @@ namespace Pour
             }
         }
 
+        public static string ToAsciiSafeMp4HeaderName(string filePath)
+        {
+            string stem = Path.GetFileNameWithoutExtension(filePath ?? "") ?? "";
+            var sb = new StringBuilder(stem.Length);
+            foreach (char c in stem)
+            {
+                if (c >= 32 && c < 127 && c != '"' && c != '\\' && c != '/' && c != ';' && c != ':')
+                    sb.Append(c);
+            }
+            string clean = sb.ToString().Trim();
+            return (clean.Length > 0 ? clean : "replay") + ".mp4";
+        }
+
         public static async Task<string> UploadVideoAsync(
             string filePath,
             Action<string, double> progress,
@@ -1611,6 +1624,7 @@ namespace Pour
                 throw new FileNotFoundException("Rendered MP4 file not found.", filePath);
 
             EnsureNetworkDefaults();
+            cancelRequested = false;
             bool ownBusy = !IsBusy;
             if (ownBusy) IsBusy = true;
             string tempUploadFile = null;
@@ -1679,7 +1693,7 @@ namespace Pour
             }, null, Math.Min(1000, Math.Max(50, stallTimeoutMs / 4)), Math.Min(1000, Math.Max(50, stallTimeoutMs / 4))))
             {
                 void Touch() => Interlocked.Exchange(ref lastActivity, Stopwatch.GetTimestamp());
-                string safeName = Path.GetFileName(filePath).Replace("\"", "_");
+                string safeName = ToAsciiSafeMp4HeaderName(filePath);
 
                 using (var form = new MultipartFormDataContent("----PourUpload" + Guid.NewGuid().ToString("N")))
                 {
