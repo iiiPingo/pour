@@ -247,7 +247,7 @@ namespace Pour
             flashError = !ok;
             UpdateTray(true);
             if (Panel.Visible || (ok && suppressBalloon)) return;
-            if (ok) Balloon("Rendered replay", title, ToolTipIcon.None, () => ShowFileInFolder(pathOrError));
+            if (ok) Balloon("Rendered replay", title, ToolTipIcon.None, () => ShowFileInFolder(pathOrError, OsuPaths.OsuOutputDir(S.Folder)));
             else Balloon("Couldn't render replay", pathOrError ?? title, ToolTipIcon.Warning, ShowPanel);
         }
 
@@ -313,6 +313,17 @@ namespace Pour
             try { Directory.CreateDirectory(S.Folder); Process.Start("explorer.exe", "\"" + S.Folder + "\""); } catch { }
         }
 
+        public void OpenOsuFolder()
+        {
+            try
+            {
+                string dir = OsuPaths.OsuOutputDir(S.Folder);
+                Directory.CreateDirectory(dir);
+                Process.Start("explorer.exe", "\"" + dir + "\"");
+            }
+            catch { }
+        }
+
         public void OpenResult(Job j)
         {
             try
@@ -340,11 +351,12 @@ namespace Pour
             catch { ShowFileInFolder(path); }
         }
 
-        public void ShowFileInFolder(string path)
+        public void ShowFileInFolder(string path, string fallbackDir = null)
         {
             try
             {
                 if (!string.IsNullOrEmpty(path) && File.Exists(path)) Process.Start("explorer.exe", "/select,\"" + path + "\"");
+                else if (!string.IsNullOrEmpty(fallbackDir)) { Directory.CreateDirectory(fallbackDir); Process.Start("explorer.exe", "\"" + fallbackDir + "\""); }
                 else OpenFolder();
             }
             catch { }

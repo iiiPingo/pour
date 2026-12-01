@@ -251,6 +251,10 @@ namespace Pour
         DateTime osuCopiedUntil = DateTime.MinValue;
         CancellationTokenSource osuCts;
         bool osuScannedOnce;
+        readonly Timer osuPoll = new Timer { Interval = 3000 };
+        string lastSeenAutoPath;
+        DateTime lastSeenAutoWriteUtc = DateTime.MinValue;
+        bool manualReplaySelected;
         List<string> cachedSkins = new List<string> { "Default" };
         string sliderDragKey;
         Rectangle sliderDragRect;
@@ -386,7 +390,7 @@ namespace Pour
                         if (osr != null)
                         {
                             SwitchPage(NavPage.Osu);
-                            LoadReplayFile(osr, null);
+                            LoadReplayFile(osr, null, isManual: true);
                             return;
                         }
                     }
@@ -398,6 +402,7 @@ namespace Pour
 
             scrollAnim.Tick += (o, e) => { try { ScrollStep(); } catch (Exception ex) { Log.Crash(ex); } };
             navAnim.Tick += (o, e) => { try { StepNavAnim(); } catch (Exception ex) { Log.Crash(ex); navAnimating = false; navAnim.Stop(); } };
+            osuPoll.Tick += (o, e) => { try { PollLatestReplay(); } catch (Exception ex) { Log.Crash(ex); } };
 
             anim = new Timer { Interval = 50 };
             anim.Tick += (o, e) =>
@@ -503,6 +508,7 @@ namespace Pour
                 if (IsHandleCreated) Theme.ApplyWindowChrome(Handle);
                 if (!app.S.OsuMode && activePage == NavPage.Osu) activePage = NavPage.Settings;
                 Relayout();
+                SyncOsuPoll();
                 Invalidate();
             }
             catch (Exception ex) { Log.Crash(ex); }
@@ -686,12 +692,14 @@ namespace Pour
                 startWithWindows = Settings.StartWithWindows;
                 app.UpdateNote = "";
             }
-            else if (next == NavPage.Osu && !osuScannedOnce)
+            else if (next == NavPage.Osu)
             {
-                ScanLatestReplay();
+                if (!osuScannedOnce) ScanLatestReplay();
+                else PollLatestReplay();
             }
             hover = pressed = null;
             Relayout();
+            SyncOsuPoll();
             if (Visible && next == NavPage.Downloads) url.Focus();
             Invalidate();
         }
@@ -705,6 +713,18 @@ namespace Pour
                 if (activePage == NavPage.Settings) { activePage = NavPage.Downloads; SyncInputs(); }
                 if (activeTip != null) { activeTip = null; try { tip.SetToolTip(this, ""); } catch { } }
             }
+            else if (activePage == NavPage.Osu && app.S.OsuMode)
+            {
+                PollLatestReplay();
+            }
+            SyncOsuPoll();
+        }
+
+        void SyncOsuPoll()
+        {
+            bool shouldRun = app.S.OsuMode && Visible && activePage == NavPage.Osu && !OsuEngine.IsBusy && !osuUploading;
+            if (shouldRun) { if (!osuPoll.Enabled) osuPoll.Start(); }
+            else { if (osuPoll.Enabled) osuPoll.Stop(); }
         }
 
         protected override void OnDeactivate(EventArgs e)
@@ -750,35 +770,90 @@ namespace Pour
         // ------------------------------------------------------------ osu! actions
         OsuSource ActiveOsuSource() => OsuPaths.ParseSource(app.S.OsuSource, OsuPaths.DefaultSource(app.S.OsuStableDir, app.S.OsuLazerDir));
 
-        void ScanLatestReplay()
+        void ScanLatestReplay() => ScanReplays(fromPoll: false);
+
+        void PollLatestReplay()
+        {
+            if (!app.S.OsuMode || !Visible || activePage != NavPage.Osu || OsuEngine.IsBusy || osuUploading) return;
+            ScanReplays(fromPoll: true);
+        }
+
+        internal bool EvaluateAutoRefreshChange(string newestPath, DateTime newestWriteUtc, bool fromPoll)
+        {
+            if (!fromPoll)
+            {
+                lastSeenAutoPath = newestPath;
+                lastSeenAutoWriteUtc = newestWriteUtc;
+                manualReplaySelected = false;
+                return newestPath != null;
+            }
+            if (string.IsNullOrEmpty(newestPath)) return false;
+
+            bool changed = !string.Equals(newestPath, lastSeenAutoPath, StringComparison.OrdinalIgnoreCase)
+                || newestWriteUtc != lastSeenAutoWriteUtc;
+            if (!changed) return false;
+
+            if (manualReplaySelected && newestWriteUtc <= lastSeenAutoWriteUtc)
+                return false;
+
+            lastSeenAutoPath = newestPath;
+            lastSeenAutoWriteUtc = newestWriteUtc;
+            manualReplaySelected = false;
+            return true;
+        }
+
+        void CaptureAutoBaseline(string stableRoot, string lazerRoot)
+        {
+            try
+            {
+                string newest = OsuPaths.FindNewestReplay(ActiveOsuSource(), stableRoot, lazerRoot, out _);
+                if (!string.IsNullOrEmpty(newest) && File.Exists(newest))
+                {
+                    DateTime wt = File.GetLastWriteTimeUtc(newest);
+                    if (lastSeenAutoPath == null || wt > lastSeenAutoWriteUtc)
+                    {
+                        lastSeenAutoPath = newest;
+                        lastSeenAutoWriteUtc = wt;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        void ScanReplays(bool fromPoll)
         {
             osuScannedOnce = true;
-            osuReplayError = null;
+            if (!fromPoll) osuReplayError = null;
             try
             {
                 string stableRoot = OsuPaths.DetectStableRoot(app.S.OsuStableDir);
                 string lazerRoot = OsuPaths.DetectLazerRoot(app.S.OsuLazerDir);
-                cachedSkins = OsuPaths.ListSkins(stableRoot);
+                if (!fromPoll) cachedSkins = OsuPaths.ListSkins(stableRoot);
                 var src = ActiveOsuSource();
                 string newest = OsuPaths.FindNewestReplay(src, stableRoot, lazerRoot, out var from);
-                if (newest == null)
+                DateTime wt = !string.IsNullOrEmpty(newest) && File.Exists(newest) ? File.GetLastWriteTimeUtc(newest) : DateTime.MinValue;
+
+                if (!EvaluateAutoRefreshChange(newest, wt, fromPoll))
                 {
-                    loadedReplay = null;
-                    Invalidate();
+                    if (!fromPoll && newest == null) { loadedReplay = null; Invalidate(); }
                     return;
                 }
-                LoadReplayFile(newest, from);
+                if (fromPoll) cachedSkins = OsuPaths.ListSkins(stableRoot);
+                LoadReplayFile(newest, from, isManual: false);
             }
             catch (Exception ex)
             {
-                Log.Crash(ex);
-                loadedReplay = null;
-                osuReplayError = "Scan failed: " + ex.Message;
-                Invalidate();
+                if (!fromPoll)
+                {
+                    Log.Crash(ex);
+                    loadedReplay = null;
+                    osuReplayError = "Scan failed: " + ex.Message;
+                    Invalidate();
+                }
             }
         }
 
-        void LoadReplayFile(string path, OsuSource? sourceHint)
+        void LoadReplayFile(string path, OsuSource? sourceHint, bool isManual = false)
         {
             if (OsuReplay.TryParse(path, out var rep, out var err))
             {
@@ -790,6 +865,15 @@ namespace Pour
                 osuCopiedWhat = null;
                 osuIsError = false;
                 osuStatus = "";
+                if (isManual)
+                {
+                    manualReplaySelected = true;
+                    CaptureAutoBaseline(OsuPaths.DetectStableRoot(app.S.OsuStableDir), OsuPaths.DetectLazerRoot(app.S.OsuLazerDir));
+                }
+                else
+                {
+                    manualReplaySelected = false;
+                }
             }
             else
             {
@@ -814,7 +898,7 @@ namespace Pour
                     var res = d.ShowDialog(this);
                     SuppressHide = false;
                     Activate();
-                    if (res == DialogResult.OK) LoadReplayFile(d.FileName, null);
+                    if (res == DialogResult.OK) LoadReplayFile(d.FileName, null, isManual: true);
                 }
             }
             catch (Exception ex) { Log.Crash(ex); SuppressHide = false; }
@@ -939,6 +1023,7 @@ namespace Pour
             osuCopiedUntil = DateTime.MinValue;
             osuStatus = "Rendering…";
             osuProgress = -1;
+            SyncOsuPoll();
             app.OsuProgress = -1;
             app.UpdateTray(true);
             Invalidate();
@@ -1022,6 +1107,7 @@ namespace Pour
                 app.OsuProgress = -1;
                 app.NotifyOsuDone(false, loadedReplay.DisplayMap, ex.Message);
             }
+            SyncOsuPoll();
             Invalidate();
         }
 
@@ -1153,6 +1239,24 @@ namespace Pour
             catch (Exception ex) { Log.Crash(ex); }
         }
 
+        internal static bool TopHeaderShowsFolderButton(bool osuMode) => !osuMode;
+
+        internal static void GetContextFolderMeta(NavPage page, Settings st, out string folderPath, out string expandedLabel, out string tooltip)
+        {
+            if (page == NavPage.Osu)
+            {
+                folderPath = OsuPaths.OsuOutputDir(st?.Folder);
+                expandedLabel = "osu! folder";
+                tooltip = "Open osu! folder";
+            }
+            else
+            {
+                folderPath = st?.Folder ?? "";
+                expandedLabel = "Open folder";
+                tooltip = "Open Poured videos folder";
+            }
+        }
+
         // ------------------------------------------------------------ left navigation (Win11 collapsible rail, visible only when osu! Mode is ON)
         void PaintNav(Graphics g)
         {
@@ -1226,7 +1330,8 @@ namespace Pour
                 AddHit(r, key, () => SwitchPage(target), null, !app.S.NavExpanded && !navAnimating ? item.Item2 : null);
             }
 
-            // Bottom: Open folder only (duplicate Pour logo removed)
+            // Bottom: Context-aware folder button (Downloads -> Poured videos, osu! -> Poured videos\osu)
+            GetContextFolderMeta(activePage, app.S, out _, out string folderLabel, out string folderTip);
             var fr = new Rectangle(S(7), Height - S(46), Math.Max(slotW, navW - S(14)), S(34));
             bool fHot = hover == "navfolder", fDown = fHot && pressed == "navfolder";
             if (fDown) Theme.Fill(g, fr, Theme.Selected, S(7));
@@ -1236,9 +1341,10 @@ namespace Pour
             if (textT > 0.02f)
             {
                 Color folderFg = Theme.Mix(Theme.Nav, fc, textT);
-                TextRenderer.DrawText(g, "Open folder", fSmall, new Rectangle(S(49), fr.Y, Math.Max(1, navW - S(56)), fr.Height), folderFg, LClip);
+                TextRenderer.DrawText(g, folderLabel, fSmall, new Rectangle(S(49), fr.Y, Math.Max(1, navW - S(56)), fr.Height), folderFg, LClip);
             }
-            AddHit(fr, "navfolder", app.OpenFolder, null, !app.S.NavExpanded && !navAnimating ? "Open download folder" : null);
+            AddHit(fr, "navfolder", () => { if (activePage == NavPage.Osu) app.OpenOsuFolder(); else app.OpenFolder(); }, null,
+                !app.S.NavExpanded && !navAnimating ? folderTip : null);
 
             g.Restore(navGs);
         }
@@ -1246,17 +1352,16 @@ namespace Pour
         // ------------------------------------------------------------ Downloads page
         void PaintDownloads(Graphics g)
         {
-            if (app.S.OsuMode)
+            if (!TopHeaderShowsFolderButton(app.S.OsuMode))
             {
                 TextRenderer.DrawText(g, "Downloads", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
-                IconButton(g, GFolder, new Rectangle(W - Pad - S(68), S(12), S(32), S(32)), "folder", app.OpenFolder, tipText: "Open download folder");
                 IconButton(g, GCancel, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "hide", () => { Hide(); LastHidden = DateTime.Now; }, fIconSmall, tipText: "Hide");
             }
             else
             {
                 Theme.DrawLogo(g, new RectangleF(CX, S(14), S(28), S(28)));
                 TextRenderer.DrawText(g, "Pour", fTitle, new Rectangle(CX + S(38), S(12), S(120), S(32)), Theme.Text, L);
-                IconButton(g, GFolder, new Rectangle(W - Pad - S(68), S(12), S(32), S(32)), "folder", app.OpenFolder, tipText: "Open download folder");
+                IconButton(g, GFolder, new Rectangle(W - Pad - S(68), S(12), S(32), S(32)), "folder", app.OpenFolder, tipText: "Open Poured videos folder");
                 IconButton(g, GSettings, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "settings", ShowSettings, tipText: "Settings");
             }
 
@@ -1560,7 +1665,7 @@ namespace Pour
                             if (app.CopyTextToClipboard(osuUploadedUrl)) { osuCopiedWhat = "link"; osuCopiedUntil = DateTime.Now.AddSeconds(2); Invalidate(); }
                         }, true, true, true);
                     Button(g, new Rectangle(bx + (cw + bgap) * 2, by, cwLast, S(28)),
-                        "Open folder", GFolder, "osuopen", () => app.ShowFileInFolder(osuOutputPath), false, true, true);
+                        "Open folder", GFolder, "osuopen", () => app.ShowFileInFolder(osuOutputPath, OsuPaths.OsuOutputDir(app.S.Folder)), false, true, true);
                 }
                 else
                 {
@@ -1571,7 +1676,7 @@ namespace Pour
                             if (app.CopyFileToClipboard(osuOutputPath)) { osuCopiedWhat = "video"; osuCopiedUntil = DateTime.Now.AddSeconds(2); Invalidate(); }
                         }, true, true, true);
                     Button(g, new Rectangle(bx + half + S(8), by, bwTotal - half - S(8), S(28)),
-                        "Open folder", GFolder, "osuopen", () => app.ShowFileInFolder(osuOutputPath), false, true, true);
+                        "Open folder", GFolder, "osuopen", () => app.ShowFileInFolder(osuOutputPath, OsuPaths.OsuOutputDir(app.S.Folder)), false, true, true);
                 }
             }
             else if (osuIsError && !string.IsNullOrEmpty(osuStatus))
@@ -1588,7 +1693,7 @@ namespace Pour
             }
             else
             {
-                string msg = !string.IsNullOrEmpty(osuStatus) ? osuStatus : "Ready · saves to " + ShortFolder(app.S.Folder);
+                string msg = !string.IsNullOrEmpty(osuStatus) ? osuStatus : "Ready · saves to " + ShortFolder(OsuPaths.OsuOutputDir(app.S.Folder));
                 TextRenderer.DrawText(g, msg, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), S(20)), Theme.Sub, LPath);
                 TextRenderer.DrawText(g, "Reuses Pour's ffmpeg · GPU NVENC with CPU fallback",
                     fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(33), progCard.Width - S(28), S(18)), Theme.Dim, L);
@@ -2033,6 +2138,7 @@ namespace Pour
                 try { anim?.Dispose(); } catch { }
                 try { navAnim?.Dispose(); } catch { }
                 try { scrollAnim?.Dispose(); } catch { }
+                try { osuPoll?.Stop(); osuPoll?.Dispose(); } catch { }
             }
             base.Dispose(disposing);
         }
@@ -2108,6 +2214,13 @@ namespace Pour
         internal int NavWForTest => NavW;
         internal int CollapsedNavWForTest => CollapsedNavW;
         internal int ExpandedNavWForTest => ExpandedNavW;
+        internal bool OsuPollActiveForTest => osuPoll.Enabled;
+        internal void MarkManualSelectionForTest(string baselinePath, DateTime baselineWriteUtc)
+        {
+            lastSeenAutoPath = baselinePath;
+            lastSeenAutoWriteUtc = baselineWriteUtc;
+            manualReplaySelected = true;
+        }
         internal bool OsuOpenWhenDoneForTest => osuOpenWhenDone;
         internal void BeginRenderIntentForTest(bool openWhenDone) => osuOpenWhenDone = openWhenDone;
         internal bool FinishRenderIntentForTest()

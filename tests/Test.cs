@@ -3,6 +3,11 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Pour
@@ -299,6 +304,109 @@ namespace Pour
             Check("UploadVideoAsync falls back to Litterbox when Catbox fails",
                 fallbackEndpoint == OsuEngine.LitterboxApiUrl && litUrl == "https://litter.catbox.moe/xyz789.mp4");
 
+            // Beatmap MD5 lookup, mirror failover (catboy.best -> osu.direct & nerinyan.moe), and cached retry after Beatmap not found
+            Check("ParseBeatmapSetId parses top-level and nested JSON",
+                OsuEngine.ParseBeatmapSetId("{\"beatmapset_id\": 241526}") == 241526
+                && OsuEngine.ParseBeatmapSetId("{\"beatmapset\": {\"id\": 998877}}") == 998877
+                && OsuEngine.ParseBeatmapSetId("{\"error\": \"not found\"}") == 0);
+
+            string testMd5 = "0123456789abcdef0123456789abcdef";
+            byte[] oszBytes = MakeStoredZipBytes("freedom_dive.osu", Encoding.UTF8.GetBytes("osu file format v14\n[General]\nMode: 0\n"));
+            var seenRequests = new System.Collections.Generic.List<string>();
+            string seenUa = "";
+            using (var handler = new MockHttpHandler(req =>
+            {
+                string u = req.RequestUri.ToString();
+                seenRequests.Add(u);
+                seenUa = req.Headers.UserAgent.ToString();
+                if (u.StartsWith(OsuEngine.CatboyMd5Prefix))
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                if (u == OsuEngine.OsuDirectMd5Prefix + testMd5)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"beatmapset_id\": 241526}", Encoding.UTF8, "application/json") };
+                if (u == OsuEngine.CatboyOszPrefix + 241526)
+                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                if (u == OsuEngine.NerinyanOszPrefix + 241526)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(oszBytes) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }))
+            {
+                string fakeDanserHome = Path.Combine(tmp, "danser-mirror-test");
+                string fakeSongsCache = Path.Combine(fakeDanserHome, "songs");
+                Directory.CreateDirectory(fakeDanserHome);
+                string staleDb = Path.Combine(fakeDanserHome, "danser.db");
+                File.WriteAllText(staleDb, "stale");
+
+                var mirrorOpt = new OsuRenderOptions
+                {
+                    ReplayPath = sNew,
+                    Source = OsuSource.Lazer,
+                    SongsDir = OsuPaths.ResolveSongsDir(stableRoot),
+                    OutputDir = Path.Combine(tmp, "out-mirror"),
+                    OutputName = "mirror-play"
+                };
+                var mirrorReplay = new OsuReplay { BeatmapMd5 = testMd5, FilePath = sNew, GameMode = 0 };
+                int renderTries = 0;
+                string songsUsedOnRetry = null;
+                string fetchedMp4 = OsuEngine.RenderWithBeatmapFallbackAsync(
+                    mirrorReplay,
+                    mirrorOpt,
+                    fakeDanserHome,
+                    fakeSongsCache,
+                    null,
+                    CancellationToken.None,
+                    curOpt =>
+                    {
+                        renderTries++;
+                        if (renderTries == 1) throw new Exception("Beatmap not found, closing...");
+                        songsUsedOnRetry = curOpt.SongsDir;
+                        return Task.FromResult(Path.Combine(tmp, "rendered-mirror.mp4"));
+                    },
+                    handler).GetAwaiter().GetResult();
+
+                string extractedOsu = Path.Combine(fakeSongsCache, "241526", "freedom_dive.osu");
+                Check("Beatmap MD5 failover downloads .osz and retries against cached songs dir",
+                    renderTries == 2
+                    && songsUsedOnRetry == fakeSongsCache
+                    && !File.Exists(staleDb)
+                    && File.Exists(extractedOsu)
+                    && seenUa.StartsWith("Pour/")
+                    && seenRequests.Contains(OsuEngine.CatboyMd5Prefix + testMd5)
+                    && seenRequests.Contains(OsuEngine.OsuDirectMd5Prefix + testMd5)
+                    && seenRequests.Contains(OsuEngine.CatboyOszPrefix + 241526)
+                    && seenRequests.Contains(OsuEngine.NerinyanOszPrefix + 241526));
+            }
+
+            // Missing unsubmitted beatmap message when all mirrors 404
+            using (var notFoundHandler = new MockHttpHandler(req => new HttpResponseMessage(HttpStatusCode.NotFound)))
+            {
+                string errMsg = "";
+                try
+                {
+                    OsuEngine.RenderWithBeatmapFallbackAsync(
+                        new OsuReplay { BeatmapMd5 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", GameMode = 0 },
+                        new OsuRenderOptions { SongsDir = null },
+                        Path.Combine(tmp, "danser-404"),
+                        Path.Combine(tmp, "danser-404", "songs"),
+                        null,
+                        CancellationToken.None,
+                        _ => Task.FromResult("never.mp4"),
+                        notFoundHandler).GetAwaiter().GetResult();
+                }
+                catch (Exception ex) { errMsg = ex.Message; }
+                Check("Unsubmitted beatmap surfaces clear mirror-missing prompt",
+                    errMsg == OsuEngine.MissingBeatmapMessage);
+            }
+
+            // Context-aware folder metadata & dedicated osu subfolder
+            var folderTestSettings = new Settings { Folder = Path.Combine(tmp, "Poured videos") };
+            PourPanel.GetContextFolderMeta(NavPage.Downloads, folderTestSettings, out string dlF, out string dlLbl, out string dlTip);
+            PourPanel.GetContextFolderMeta(NavPage.Osu, folderTestSettings, out string osuF, out string osuLbl, out string osuTip);
+            Check("Context folder targets Poured videos on Downloads and osu subfolder on osu tab",
+                dlF == folderTestSettings.Folder && dlLbl == "Open folder" && dlTip == "Open Poured videos folder"
+                && osuF == Path.Combine(folderTestSettings.Folder, "osu") && osuLbl == "osu! folder" && osuTip == "Open osu! folder");
+            Check("Downloads top-right folder button hides when sidebar shown and shows when off",
+                !PourPanel.TopHeaderShowsFolderButton(true) && PourPanel.TopHeaderShowsFolderButton(false));
+
             string jsonNvenc = DanserConfig.BuildSettingsJson(opt, true);
             var parsed = MiniJson.ParseObject(jsonNvenc);
             var rec = parsed["Recording"] as System.Collections.Generic.Dictionary<string, object>;
@@ -520,6 +628,21 @@ namespace Pour
             Check("Expanded sidebar widens nav rail with labels", p.NavWForTest == p.ExpandedNavWForTest && p.Width == p.ExpandedNavWForTest + Sc(432));
             SavePage(p, Path.Combine(dir, "osu-expanded.png"), NavPage.Osu);
 
+            // 3-second auto-refresh change detection & manual selection preservation
+            string repA = Path.Combine(dir, "auto_a.osr");
+            string repB = Path.Combine(dir, "auto_b.osr");
+            DateTime tA = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+            DateTime tB = tA.AddSeconds(5);
+            Check("Auto-refresh loads initial scan and skips unchanged 3s poll",
+                p.EvaluateAutoRefreshChange(repA, tA, false)
+                && !p.EvaluateAutoRefreshChange(repA, tA, true));
+            p.MarkManualSelectionForTest(repA, tA);
+            Check("Auto-refresh preserves manual selection until a newer export arrives",
+                !p.EvaluateAutoRefreshChange(repA, tA, true)
+                && p.EvaluateAutoRefreshChange(repB, tB, true));
+            Check("3-second auto-refresh timer stays stopped when panel is offscreen/hidden",
+                !p.OsuPollActiveForTest);
+
             st.NavExpanded = false;
             p.Relayout();
 
@@ -555,6 +678,54 @@ namespace Pour
             File.WriteAllBytes(file, new byte[] { 1, 2, 3 });
             string found = OsuEngine.FindRenderedMp4(cfgOut, vidDir, "my-play", DateTime.UtcNow.AddSeconds(-5));
             return found != null && found.Equals(file, StringComparison.OrdinalIgnoreCase);
+        }
+
+        sealed class MockHttpHandler : HttpMessageHandler
+        {
+            readonly Func<HttpRequestMessage, HttpResponseMessage> handler;
+            public MockHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> h) => handler = h;
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                Task.FromResult(handler(request));
+        }
+
+        // Pure uncompressed PKZIP builder (no System.IO.Compression) for local .osz mirror extract tests
+        static byte[] MakeStoredZipBytes(string entryName, byte[] data)
+        {
+            byte[] nameBytes = Encoding.UTF8.GetBytes(entryName);
+            uint crc = 0xFFFFFFFFu;
+            foreach (byte b in data)
+            {
+                crc ^= b;
+                for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+            }
+            crc ^= 0xFFFFFFFFu;
+
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms))
+            {
+                // Local file header
+                w.Write(0x04034B50u); w.Write((ushort)20); w.Write((ushort)0); w.Write((ushort)0);
+                w.Write((ushort)0); w.Write((ushort)0); w.Write(crc);
+                w.Write((uint)data.Length); w.Write((uint)data.Length);
+                w.Write((ushort)nameBytes.Length); w.Write((ushort)0);
+                w.Write(nameBytes); w.Write(data);
+
+                uint cdOffset = (uint)ms.Position;
+                // Central directory header
+                w.Write(0x02014B50u); w.Write((ushort)20); w.Write((ushort)20); w.Write((ushort)0);
+                w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)0); w.Write(crc);
+                w.Write((uint)data.Length); w.Write((uint)data.Length);
+                w.Write((ushort)nameBytes.Length); w.Write((ushort)0); w.Write((ushort)0);
+                w.Write((ushort)0); w.Write((ushort)0); w.Write(0u); w.Write(0u);
+                w.Write(nameBytes);
+
+                uint cdSize = (uint)ms.Position - cdOffset;
+                // End of central directory
+                w.Write(0x06054B50u); w.Write((ushort)0); w.Write((ushort)0);
+                w.Write((ushort)1); w.Write((ushort)1);
+                w.Write(cdSize); w.Write(cdOffset); w.Write((ushort)0);
+                return ms.ToArray();
+            }
         }
     }
 }

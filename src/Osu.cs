@@ -6,6 +6,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -344,6 +346,10 @@ namespace Pour
         public static string StableSongsDir(string stableRoot) => string.IsNullOrWhiteSpace(stableRoot) ? null : Path.Combine(stableRoot, "Songs");
         public static string StableSkinsDir(string stableRoot) => string.IsNullOrWhiteSpace(stableRoot) ? null : Path.Combine(stableRoot, "Skins");
         public static string LazerExportsDir(string lazerRoot) => string.IsNullOrWhiteSpace(lazerRoot) ? null : Path.Combine(lazerRoot, "exports");
+        public static string OsuOutputDir(string baseFolder) =>
+            Path.Combine(string.IsNullOrWhiteSpace(baseFolder)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Pour")
+                : baseFolder, "osu");
 
         public static string ResolveSongsDir(string stableOverride = null)
         {
@@ -854,7 +860,13 @@ namespace Pour
     static class OsuEngine
     {
         public static string ToolsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "tools", "danser");
+        public static string CachedSongsDir => Path.Combine(ToolsDir, "songs");
         const string ReleaseApi = "https://api.github.com/repos/Wieku/danser-go/releases/latest";
+        public const string CatboyMd5Prefix = "https://catboy.best/api/v2/md5/";
+        public const string OsuDirectMd5Prefix = "https://osu.direct/api/v2/md5/";
+        public const string CatboyOszPrefix = "https://catboy.best/d/";
+        public const string NerinyanOszPrefix = "https://api.nerinyan.moe/d/";
+        public const string MissingBeatmapMessage = "Beatmap not found locally or on mirrors. Pick your osu! Songs folder or import the map.";
 
         static readonly object procLock = new object();
         static Process activeProc;
@@ -1152,8 +1164,6 @@ namespace Pour
                 string lazerRoot = OsuPaths.DetectLazerRoot(st.OsuLazerDir);
                 string songsDir = OsuPaths.ResolveSongsDir(st.OsuStableDir);
                 string skinsDir = OsuPaths.ResolveSkinsDir(st.OsuStableDir);
-                if (string.IsNullOrWhiteSpace(songsDir) || !Directory.Exists(songsDir))
-                    throw new InvalidOperationException("No osu! Songs folder found. Click Folder next to osu! Source to pick your osu! or Songs folder.");
 
                 if (!Tools.FfmpegReady)
                     await Tools.EnsureFfmpegAsync(msg => progress(msg, -1));
@@ -1196,18 +1206,26 @@ namespace Pour
                 progress("Checking GPU encoder…", -1);
                 bool tryNvenc = await Task.Run(() => ProbeNvenc(ffmpegExe), cts.Token);
 
-                string renderedFile = await RunWithNvencFallbackAsync(
-                    tryNvenc,
+                string renderedFile = await RenderWithBeatmapFallbackAsync(
+                    replay,
+                    opt,
+                    danserDir,
+                    CachedSongsDir,
+                    progress,
                     cts.Token,
-                    useNvenc => RunDanserOnceAsync(danserExe, danserDir, opt, useNvenc, progress, cts.Token),
-                    () => progress("NVENC failed, retrying with CPU (libx264)…", -1));
+                    curOpt => RunWithNvencFallbackAsync(
+                        tryNvenc,
+                        cts.Token,
+                        useNvenc => RunDanserOnceAsync(danserExe, danserDir, curOpt, useNvenc, progress, cts.Token),
+                        () => progress("NVENC failed, retrying with CPU (libx264)…", -1)));
 
                 cts.Token.ThrowIfCancellationRequested();
                 if (string.IsNullOrEmpty(renderedFile) || !File.Exists(renderedFile))
                     throw new Exception("danser-go exited without producing an MP4. See danser-last.log.");
 
-                Directory.CreateDirectory(st.Folder);
-                string dest = DanserConfig.FreeMp4Path(st.Folder, baseName);
+                string osuOutDir = OsuPaths.OsuOutputDir(st.Folder);
+                Directory.CreateDirectory(osuOutDir);
+                string dest = DanserConfig.FreeMp4Path(osuOutDir, baseName);
                 File.Move(renderedFile, dest);
                 return dest;
             }
@@ -1216,6 +1234,275 @@ namespace Pour
                 IsRendering = false;
                 IsBusy = false;
                 CleanupTemp();
+            }
+        }
+
+        public static bool LooksLikeBeatmapNotFound(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            string low = text.ToLowerInvariant();
+            return low.Contains("beatmap not found")
+                || low.Contains("beatmap wasn't found")
+                || low.Contains("couldn't find beatmap")
+                || low.Contains("could not find beatmap");
+        }
+
+        static string PourUserAgent
+        {
+            get
+            {
+                var v = Assembly.GetExecutingAssembly().GetName().Version;
+                string ver = v != null ? v.ToString(3) : "1.6.0";
+                return "Pour/" + ver;
+            }
+        }
+
+        static HttpClient CreateHttpClient(HttpMessageHandler handler, int timeoutSec = 30)
+        {
+            var client = handler != null ? new HttpClient(handler, false) : new HttpClient();
+            client.Timeout = TimeSpan.FromSeconds(timeoutSec);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(PourUserAgent);
+            return client;
+        }
+
+        public static long ParseBeatmapSetId(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return 0;
+            try
+            {
+                var obj = MiniJson.ParseObject(json);
+                foreach (var k in new[] { "beatmapset_id", "BeatmapSetID", "beatmapSetId", "beatmapsetId" })
+                {
+                    if (obj.TryGetValue(k, out var val) && TryPositiveLong(val, out long id)) return id;
+                }
+                if (obj.TryGetValue("beatmapset", out var bsObj) && bsObj is IDictionary bsDict)
+                {
+                    foreach (var k in new[] { "id", "BeatmapSetID", "beatmapset_id" })
+                    {
+                        if (bsDict.Contains(k) && TryPositiveLong(bsDict[k], out long id)) return id;
+                    }
+                }
+            }
+            catch { }
+            var m = Regex.Match(json, "\"beatmapset_id\"\\s*:\\s*(\\d+)", RegexOptions.IgnoreCase);
+            return m.Success && long.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long rid) && rid > 0 ? rid : 0;
+        }
+
+        static bool TryPositiveLong(object val, out long id)
+        {
+            id = 0;
+            if (val == null) return false;
+            try
+            {
+                long v = Convert.ToInt64(val, CultureInfo.InvariantCulture);
+                if (v > 0) { id = v; return true; }
+            }
+            catch { }
+            return false;
+        }
+
+        public static async Task<long> LookupBeatmapSetIdAsync(string md5, CancellationToken ct, HttpMessageHandler handler = null)
+        {
+            string clean = (md5 ?? "").Trim().ToLowerInvariant();
+            if (clean.Length != 32 || !clean.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                return 0;
+
+            using (var http = CreateHttpClient(handler, 20))
+            {
+                foreach (var endpoint in new[] { CatboyMd5Prefix + clean, OsuDirectMd5Prefix + clean })
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        using (var resp = await http.GetAsync(endpoint, ct))
+                        {
+                            if (!resp.IsSuccessStatusCode) continue;
+                            string body = await resp.Content.ReadAsStringAsync();
+                            long setId = ParseBeatmapSetId(body);
+                            if (setId > 0) return setId;
+                        }
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { }
+                }
+            }
+            return 0;
+        }
+
+        public static async Task<string> FetchBeatmapByMd5Async(
+            string md5,
+            string cacheSongsDir,
+            Action<string, double> progress,
+            CancellationToken ct,
+            HttpMessageHandler handler = null)
+        {
+            long setId = await LookupBeatmapSetIdAsync(md5, ct, handler);
+            if (setId <= 0) return null;
+
+            string mapDir = Path.Combine(cacheSongsDir, setId.ToString(CultureInfo.InvariantCulture));
+            if (Directory.Exists(mapDir))
+            {
+                try
+                {
+                    if (Directory.EnumerateFiles(mapDir, "*.osu", SearchOption.AllDirectories).Any())
+                        return mapDir;
+                }
+                catch { }
+            }
+
+            Directory.CreateDirectory(cacheSongsDir);
+            string tempZip = Path.Combine(cacheSongsDir, "_dl_" + setId + "_" + Guid.NewGuid().ToString("N") + ".zip");
+            string tempExtract = Path.Combine(cacheSongsDir, "_unpack_" + setId + "_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                progress?.Invoke("Downloading beatmap…", -1);
+                bool downloaded = false;
+                using (var http = CreateHttpClient(handler, 120))
+                {
+                    foreach (var url in new[] { CatboyOszPrefix + setId, NerinyanOszPrefix + setId })
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        try
+                        {
+                            using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
+                            {
+                                if (!resp.IsSuccessStatusCode) continue;
+                                long total = resp.Content.Headers.ContentLength ?? -1;
+                                using (var src = await resp.Content.ReadAsStreamAsync())
+                                using (var dst = File.Create(tempZip))
+                                {
+                                    byte[] buf = new byte[65536];
+                                    long got = 0;
+                                    int n;
+                                    while ((n = await src.ReadAsync(buf, 0, buf.Length, ct)) > 0)
+                                    {
+                                        await dst.WriteAsync(buf, 0, n, ct);
+                                        got += n;
+                                        if (total > 0) progress?.Invoke("Downloading beatmap · " + (int)(got * 100 / total) + "%", Math.Max(0, Math.Min(1, (double)got / total)));
+                                    }
+                                }
+                                if (File.Exists(tempZip) && new FileInfo(tempZip).Length >= 32)
+                                {
+                                    downloaded = true;
+                                    break;
+                                }
+                            }
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch { }
+                        try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+                    }
+                }
+
+                if (!downloaded) return null;
+                ct.ThrowIfCancellationRequested();
+
+                progress?.Invoke("Unpacking beatmap…", -1);
+                await Task.Run(() => ExtractOszZip(tempZip, tempExtract, mapDir), ct);
+                return Directory.Exists(mapDir) && Directory.EnumerateFiles(mapDir, "*.osu", SearchOption.AllDirectories).Any()
+                    ? mapDir
+                    : null;
+            }
+            finally
+            {
+                try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+                try { if (Directory.Exists(tempExtract)) Directory.Delete(tempExtract, true); } catch { }
+            }
+        }
+
+        static void ExtractOszZip(string zipPath, string stageDir, string destDir)
+        {
+            if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true);
+            Directory.CreateDirectory(stageDir);
+
+            string tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+            if (File.Exists(tar)) RunSimple(tar, "-xf \"" + zipPath + "\" -C \"" + stageDir + "\"", Path.GetDirectoryName(zipPath), 120000);
+
+            if (!Directory.EnumerateFiles(stageDir, "*.osu", SearchOption.AllDirectories).Any())
+            {
+                string ps = "Expand-Archive -LiteralPath '" + zipPath.Replace("'", "''") + "' -DestinationPath '" + stageDir.Replace("'", "''") + "' -Force";
+                RunSimple("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + ps + "\"", Path.GetDirectoryName(zipPath), 120000);
+            }
+
+            if (!Directory.EnumerateFiles(stageDir, "*.osu", SearchOption.AllDirectories).Any())
+                return;
+
+            if (Directory.Exists(destDir)) try { Directory.Delete(destDir, true); } catch { }
+            Directory.CreateDirectory(Path.GetDirectoryName(destDir));
+            try
+            {
+                Directory.Move(stageDir, destDir);
+            }
+            catch
+            {
+                Directory.CreateDirectory(destDir);
+                foreach (var d in Directory.EnumerateDirectories(stageDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = d.Substring(stageDir.Length).TrimStart('\\', '/');
+                    Directory.CreateDirectory(Path.Combine(destDir, rel));
+                }
+                foreach (var f in Directory.EnumerateFiles(stageDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = f.Substring(stageDir.Length).TrimStart('\\', '/');
+                    string dst = Path.Combine(destDir, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                    File.Copy(f, dst, true);
+                }
+            }
+        }
+
+        public static void RefreshDanserDb(string danserDir)
+        {
+            if (string.IsNullOrWhiteSpace(danserDir) || !Directory.Exists(danserDir)) return;
+            foreach (var name in new[] { "danser.db", "danser.db-wal", "danser.db-shm" })
+            {
+                string p = Path.Combine(danserDir, name);
+                if (File.Exists(p)) try { File.Delete(p); } catch { }
+            }
+        }
+
+        public static async Task<string> RenderWithBeatmapFallbackAsync(
+            OsuReplay replay,
+            OsuRenderOptions opt,
+            string danserDir,
+            string cachedSongsDir,
+            Action<string, double> progress,
+            CancellationToken ct,
+            Func<OsuRenderOptions, Task<string>> renderAttempt,
+            HttpMessageHandler mirrorHandler = null)
+        {
+            bool hasLocal = !string.IsNullOrWhiteSpace(opt.SongsDir) && Directory.Exists(opt.SongsDir);
+            if (hasLocal)
+            {
+                try
+                {
+                    return await renderAttempt(opt);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) when (LooksLikeBeatmapNotFound(ex.Message))
+                {
+                    // Fall through to public beatmap mirror lookup
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+            progress?.Invoke("Downloading beatmap…", -1);
+            string cachedMapDir = await FetchBeatmapByMd5Async(replay?.BeatmapMd5, cachedSongsDir, progress, ct, mirrorHandler);
+            if (string.IsNullOrEmpty(cachedMapDir))
+                throw new InvalidOperationException(MissingBeatmapMessage);
+
+            opt.SongsDir = cachedSongsDir;
+            RefreshDanserDb(danserDir);
+            progress?.Invoke("Rendering…", -1);
+
+            try
+            {
+                return await renderAttempt(opt);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (LooksLikeBeatmapNotFound(ex.Message))
+            {
+                throw new InvalidOperationException(MissingBeatmapMessage, ex);
             }
         }
 
@@ -1233,7 +1520,7 @@ namespace Pour
                     if (res != null) return res;
                 }
                 catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { Log.Crash(ex); }
+                catch (Exception ex) when (!LooksLikeBeatmapNotFound(ex.Message)) { Log.Crash(ex); }
 
                 ct.ThrowIfCancellationRequested();
                 nvencSupported = false;

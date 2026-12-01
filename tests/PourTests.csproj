@@ -20,5 +20,6 @@
     <EmbeddedResource Include="..\src\pour.ico" LogicalName="pour.ico" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
 </Project>
