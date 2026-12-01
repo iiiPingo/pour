@@ -59,6 +59,10 @@ namespace Pour
 
         // osu! Mode (off by default)
         public bool OsuMode = false;
+        public bool NavExpanded = false;  // Win11 collapsible sidebar (collapsed icon rail by default)
+        public int WindowX = int.MinValue;
+        public int WindowY = int.MinValue;
+        public bool HasWindowPos => WindowX != int.MinValue && WindowY != int.MinValue;
         public string OsuSource = "";       // "" (auto) | stable | lazer | both
         public string OsuStableDir = "";
         public string OsuLazerDir = "";
@@ -105,6 +109,9 @@ namespace Pour
                         case "theme": s.ThemeMode = Theme.ParseMode(v); break;
                         case "accent": if (Theme.TryHex(v, out var ac)) s.Accent = Theme.Hex(ac); break;
                         case "osumode": s.OsuMode = v == "1"; break;
+                        case "navexpanded": s.NavExpanded = v == "1"; break;
+                        case "winx": if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int wx)) s.WindowX = wx; break;
+                        case "winy": if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int wy)) s.WindowY = wy; break;
                         case "osusource": if (new[] { "stable", "lazer", "both" }.Contains(v.ToLowerInvariant())) s.OsuSource = v.ToLowerInvariant(); break;
                         case "osustabledir": s.OsuStableDir = v; break;
                         case "osulazerdir": s.OsuLazerDir = v; break;
@@ -137,7 +144,10 @@ namespace Pour
                     "parallel=" + Parallel, "lastupdate=" + LastUpdate.Ticks,
                     "gif=" + B(Gif), "giffrom=" + GifFrom, "gifto=" + GifTo,
                     "theme=" + Theme.ModeName(ThemeMode), "accent=" + Accent,
-                    "osumode=" + B(OsuMode), "osusource=" + OsuSource,
+                    "osumode=" + B(OsuMode), "navexpanded=" + B(NavExpanded),
+                    "winx=" + (HasWindowPos ? WindowX.ToString(CultureInfo.InvariantCulture) : ""),
+                    "winy=" + (HasWindowPos ? WindowY.ToString(CultureInfo.InvariantCulture) : ""),
+                    "osusource=" + OsuSource,
                     "osustabledir=" + OsuStableDir, "osulazerdir=" + OsuLazerDir,
                     "osuskin=" + OsuSkin, "osuquality=" + OsuQuality,
                     "osudim=" + OsuDim, "osupp=" + B(OsuPp), "osuhiterror=" + B(OsuHitError),

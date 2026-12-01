@@ -268,7 +268,7 @@ namespace Pour
             // 4. settings.ini round-trip & pink accent override / restore
             string ini = Path.Combine(tmp, "settings.ini");
             var defSet = new Settings();
-            Check("osu! Mode off by default", !defSet.OsuMode && defSet.OsuDim == 85 && defSet.ThemeMode == ThemeMode.Dark);
+            Check("osu! Mode off by default", !defSet.OsuMode && !defSet.NavExpanded && !defSet.HasWindowPos && defSet.OsuDim == 85 && defSet.ThemeMode == ThemeMode.Dark);
 
             var custom = new Settings
             {
@@ -276,6 +276,9 @@ namespace Pour
                 ThemeMode = ThemeMode.Light,
                 Accent = "#4CA8FF",
                 OsuMode = true,
+                NavExpanded = true,
+                WindowX = 180,
+                WindowY = 240,
                 OsuSource = "both",
                 OsuStableDir = stableRoot,
                 OsuLazerDir = lazerRoot,
@@ -291,9 +294,21 @@ namespace Pour
             var loaded = Settings.Load(ini);
             Check("settings.ini round-trip",
                 loaded.ThemeMode == ThemeMode.Light && loaded.Accent == "#4CA8FF" && loaded.OsuMode
+                && loaded.NavExpanded && loaded.HasWindowPos && loaded.WindowX == 180 && loaded.WindowY == 240
                 && loaded.OsuSource == "both" && loaded.OsuStableDir == stableRoot && loaded.OsuLazerDir == lazerRoot
                 && loaded.OsuSkin == "WhiteCat" && loaded.OsuQuality == "compact"
                 && loaded.OsuDim == 90 && !loaded.OsuPp && loaded.OsuHitError && loaded.OsuStoryboard && loaded.OsuVolume == 55);
+
+            // Window position clamping inside monitor working area
+            var wa = new Rectangle(0, 0, 1920, 1040);
+            var c1 = PourPanel.ClampWindowPos(-200, -100, 412, 370, wa);
+            Check("ClampWindowPos pulls top-left inside working area", c1 == new Point(0, 0));
+            var c2 = PourPanel.ClampWindowPos(2200, 1400, 482, 596, wa);
+            Check("ClampWindowPos pulls bottom-right inside working area", c2 == new Point(1920 - 482, 1040 - 596));
+            var c3 = PourPanel.ClampWindowPos(300, 200, 412, 370, wa);
+            Check("ClampWindowPos preserves valid in-bounds position", c3 == new Point(300, 200));
+            var c4 = PourPanel.ClampWindowPos(50, 50, 600, 700, new Rectangle(100, 80, 500, 600));
+            Check("ClampWindowPos handles undersized work area safely", c4 == new Point(100, 80));
 
             // Pink accent override & clean restore
             Theme.SetMode(ThemeMode.Dark);
@@ -327,8 +342,18 @@ namespace Pour
             var app = new App(st, null);
             var p = app.Panel;
             var h = p.Handle;
+            float dpiScale;
+            using (var g = p.CreateGraphics()) dpiScale = g.DpiX / 96f;
+            int Sc(float v) => (int)Math.Round(v * dpiScale);
+
+            p.Relayout();
+            Check("osu! Mode off hides sidebar and keeps pre-1.6.0 compact size",
+                p.NavWForTest == 0 && p.Width == Sc(412) && p.Height == Sc(242) + Sc(92) + Sc(36));
+
             Save(p, Path.Combine(dir, "main-empty.png"), false);
             Save(p, Path.Combine(dir, "settings.png"), true);
+            Check("Settings page keeps compact width/height when osu! Mode off",
+                p.NavWForTest == 0 && p.Width == Sc(412) && p.Height == Sc(578));
             var js = app.Dl.Jobs;
             js.Add(new Job { Url = "https://a.com/1", Title = "Building a tiny espresso machine from scratch", State = JobState.Running, Progress = 0.62, Phase = "Video", Speed = 8200000, Eta = 74, Total = 412000000, OpenWhenDone = true, Quality = "1080" });
             js.Add(new Job { Url = "https://a.com/2", Title = "أغنية طويلة جدا بعنوان عربي لاختبار عرض النص في القائمة", State = JobState.Done, Mp3 = true, FilesDone = 1, Quality = "best" });
@@ -359,11 +384,14 @@ namespace Pour
             js.Clear(); p.Relayout();
             Save(p, Path.Combine(dir, "main-empty-after.png"), false);
 
-            // osu! Mode renders (Dark, OLED, Light, Non-standard)
+            // osu! Mode renders (Collapsed slim rail default, Expanded sidebar, OLED, Light, Non-standard)
             st.OsuMode = true;
+            st.NavExpanded = false;
             st.OsuQuality = "compact";
             app.RefreshAppearance();
             Check("osu! Mode switches active accent to pink", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb());
+            Check("osu! Mode shows slim collapsed rail by default",
+                p.NavWForTest >= Sc(48) && p.NavWForTest <= Sc(52) && p.Width == Sc(50) + Sc(432));
             p.SetReplayForTest(new OsuReplay
             {
                 FilePath = @"C:\osu!\Replays\Anas -xi - FREEDOM DiVE [FOUR DIMENSIONS] (2026-12-01).osr",
@@ -380,6 +408,20 @@ namespace Pour
                 SourceHint = OsuSource.Stable
             });
             SavePage(p, Path.Combine(dir, "osu-dark.png"), NavPage.Osu);
+
+            // Render & open intent state handling
+            p.BeginRenderIntentForTest(true);
+            Check("Render & open state tracks openWhenDone flag", p.OsuOpenWhenDoneForTest);
+            Check("Render & open finishes and clears flag", p.FinishRenderIntentForTest() && !p.OsuOpenWhenDoneForTest);
+
+            // Expanded sidebar state
+            st.NavExpanded = true;
+            p.Relayout();
+            Check("Expanded sidebar widens nav rail with labels", p.NavWForTest == Sc(148) && p.Width == Sc(148) + Sc(432));
+            SavePage(p, Path.Combine(dir, "osu-expanded.png"), NavPage.Osu);
+
+            st.NavExpanded = false;
+            p.Relayout();
 
             p.ApplyTheme(ThemeMode.Oled);
             SavePage(p, Path.Combine(dir, "osu-oled.png"), NavPage.Osu);
@@ -399,7 +441,8 @@ namespace Pour
 
             st.OsuMode = false;
             app.RefreshAppearance();
-            Check("turning osu! Mode off restores default terracotta", Theme.Accent.ToArgb() == Theme.DefaultAccent.ToArgb());
+            Check("turning osu! Mode off hides sidebar and restores terracotta",
+                p.NavWForTest == 0 && p.Width == Sc(412) && Theme.Accent.ToArgb() == Theme.DefaultAccent.ToArgb());
         }
     }
 }

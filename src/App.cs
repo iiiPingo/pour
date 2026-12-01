@@ -241,12 +241,12 @@ namespace Pour
 
         public void ShowPanel() { if (!Panel.Visible) Panel.ShowNearTray(); else Panel.Activate(); }
 
-        public void NotifyOsuDone(bool ok, string title, string pathOrError)
+        public void NotifyOsuDone(bool ok, string title, string pathOrError, bool suppressBalloon = false)
         {
             flashUntil = DateTime.Now.AddSeconds(4);
             flashError = !ok;
             UpdateTray(true);
-            if (Panel.Visible) return;
+            if (Panel.Visible || (ok && suppressBalloon)) return;
             if (ok) Balloon("Rendered replay", title, ToolTipIcon.None, () => ShowFileInFolder(pathOrError));
             else Balloon("Couldn't render replay", pathOrError ?? title, ToolTipIcon.Warning, ShowPanel);
         }
@@ -328,6 +328,16 @@ namespace Pour
                 Process.Start(new ProcessStartInfo(j.FilePath) { UseShellExecute = true });
             }
             catch { ShowInFolder(j); }
+        }
+
+        public void OpenFile(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) { OpenFolder(); return; }
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch { ShowFileInFolder(path); }
         }
 
         public void ShowFileInFolder(string path)
