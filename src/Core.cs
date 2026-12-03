@@ -28,6 +28,7 @@ namespace Pour
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
 
@@ -60,6 +61,8 @@ namespace Pour
         // osu! Mode (off by default)
         public bool OsuMode = false;
         public bool NavExpanded = false;  // Win11 collapsible sidebar (collapsed icon rail by default)
+        public bool KeepOnTop = false;    // the pin button: the window stays when you click away (missing or bad value = off)
+        internal string SaveTo = null;    // tests only: Save() writes here instead of the real settings file
         public int WindowX = int.MinValue;
         public int WindowY = int.MinValue;
         public bool HasWindowPos => WindowX != int.MinValue && WindowY != int.MinValue;
@@ -134,6 +137,7 @@ namespace Pour
                         case "osumapvideo": s.OsuMapVideo = v == "1"; break;
                         case "osulazerapp": s.OsuLazerApp = v; break;
                         case "osulaunch": s.OsuLaunch = v == "1"; break;
+                        case "keepontop": s.KeepOnTop = v == "1"; break;
                         case "lastupdate": if (long.TryParse(v, out long t)) s.LastUpdate = new DateTime(t); break;
                     }
                 }
@@ -142,7 +146,7 @@ namespace Pour
             return s;
         }
 
-        public void Save() => Save(FilePath);
+        public void Save() => Save(SaveTo ?? FilePath);
 
         public void Save(string path)
         {
@@ -164,7 +168,8 @@ namespace Pour
                     "osuskin=" + OsuSkin, "osuquality=" + OsuQuality,
                     "osudim=" + OsuDim, "osupp=" + B(OsuPp), "osuhiterror=" + B(OsuHitError),
                     "osustoryboard=" + B(OsuStoryboard), "osucleanplay=" + B(OsuCleanPlay), "osuvolume=" + OsuVolume,
-                    "osuview=" + OsuView, "osutarget=" + OsuTarget, "osumapvideo=" + B(OsuMapVideo), "osulazerapp=" + OsuLazerApp, "osulaunch=" + B(OsuLaunch)
+                    "osuview=" + OsuView, "osutarget=" + OsuTarget, "osumapvideo=" + B(OsuMapVideo), "osulazerapp=" + OsuLazerApp, "osulaunch=" + B(OsuLaunch),
+                    "keepontop=" + B(KeepOnTop)
                 }), Encoding.UTF8);
             }
             catch { }

@@ -45,7 +45,8 @@ namespace Pour
 
     static class Log
     {
-        public static string Path => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "crash.log");
+        // tests point this at their own output folder
+        public static string Path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "crash.log");
         public static void Crash(Exception ex)
         {
             try
@@ -239,14 +240,33 @@ namespace Pour
             if (tray.Text != tip) tray.Text = tip;
         }
 
-        void TogglePanel()
+        // tray click: hides a showing panel, pinned or not
+        internal void TogglePanel()
         {
+            if (Panel.DialogOpen) { Panel.FocusDialog(); return; }
             if (Panel.Visible) { Panel.Hide(); return; }
             if ((DateTime.Now - Panel.LastHidden).TotalMilliseconds < 300) return; // the click that just closed it
             Panel.ShowNearTray();
         }
 
-        public void ShowPanel() { if (!Panel.Visible) Panel.ShowNearTray(); else Panel.Activate(); }
+        public void ShowPanel()
+        {
+            if (Panel.DialogOpen) Panel.FocusDialog();
+            else if (!Panel.Visible) Panel.ShowNearTray();
+            else Panel.Activate();
+        }
+
+        // the pin button: saved at once
+        public void SetKeepOnTop(bool on)
+        {
+            try
+            {
+                S.KeepOnTop = on;
+                S.Save();
+                Panel.Invalidate();
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
 
         public void NotifyOsuDone(bool ok, string title, string pathOrError, bool suppressBalloon = false)
         {
@@ -449,10 +469,8 @@ namespace Pour
         {
             using (var d = new FolderBrowserDialog { Description = "Where should Pour save downloads?", SelectedPath = S.Folder, ShowNewFolderButton = true })
             {
-                Panel.SuppressHide = true;
-                var result = Panel.Visible ? d.ShowDialog(Panel) : d.ShowDialog();
+                var result = Panel.WhilePicking(() => Panel.Visible ? d.ShowDialog(Panel) : d.ShowDialog());
                 if (result == DialogResult.OK) { S.Folder = d.SelectedPath; S.Save(); }
-                Panel.SuppressHide = false;
                 if (Panel.Visible) { Panel.Activate(); Panel.Invalidate(); }
             }
         }
@@ -499,13 +517,15 @@ namespace Pour
         }
 
         // ------------------------------------------------------------ menus
-        void ReleasePanel()
+        // after a menu closes: hide the panel if focus went elsewhere, unless it is pinned or a picker is up
+        internal void ReleasePanel()
         {
             if (!Panel.IsHandleCreated) { Panel.SuppressHide = false; return; }
             Panel.BeginInvoke((Action)(() =>
             {
+                if (Panel.DialogOpen) return;   // the picker still needs the panel left alone
                 Panel.SuppressHide = false;
-                if (Panel.Visible && Form.ActiveForm != Panel) { Panel.Hide(); Panel.LastHidden = DateTime.Now; }
+                if (!S.KeepOnTop && Panel.Visible && Form.ActiveForm != Panel) { Panel.Hide(); Panel.LastHidden = DateTime.Now; }
             }));
         }
 

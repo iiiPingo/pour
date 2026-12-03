@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -22,7 +23,8 @@ namespace Pour
         static int Main(string[] args)
         {
             string dir = args.Length > 0 ? args[0] : ".";
-            try { Logic(); Pictures(dir); }
+            Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
+            try { Logic(); Pictures(dir); PinTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
@@ -1017,6 +1019,187 @@ namespace Pour
             Check("saved accent restored when osu! off", Theme.Accent.ToArgb() == Color.FromArgb(76, 168, 255).ToArgb() && loaded.Accent == "#4CA8FF");
             Theme.SetAccent(Theme.DefaultAccent);
             Check("default terracotta restores default logo", Theme.LogoA.ToArgb() == Theme.DefaultLogoA.ToArgb() && Theme.LogoB.ToArgb() == Theme.DefaultLogoB.ToArgb());
+        }
+
+        // the pin button (Keep on top): settings, hiding rules, header layout. Temp files only.
+        static void PinTests(string dir)
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "PourPinTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                string ini = Path.Combine(tmp, "settings.ini");
+                Check("pin: off when there is no settings file", !Settings.Load(ini).KeepOnTop);
+                new Settings { KeepOnTop = true }.Save(ini);
+                Check("pin: saved as keepontop=1 and read back", File.ReadAllText(ini).Contains("keepontop=1") && Settings.Load(ini).KeepOnTop);
+                new Settings().Save(ini);
+                Check("pin: off survives a round trip", File.ReadAllText(ini).Contains("keepontop=0") && !Settings.Load(ini).KeepOnTop);
+                foreach (var bad in new[] { "keepontop=", "keepontop=yes", "keepontop=2", "keepontop=true" })
+                {
+                    File.WriteAllText(ini, bad + "\r\n");
+                    Check("pin: bad value means off: " + bad, !Settings.Load(ini).KeepOnTop);
+                }
+                File.Delete(ini);
+
+                Theme.SetMode(ThemeMode.Dark);
+                Theme.SetAccent(Theme.DefaultAccent);
+                var st = new Settings { SaveTo = ini, OsuStableDir = Path.Combine(tmp, "stable"), OsuLazerDir = Path.Combine(tmp, "lazer") };
+                var app = new App(st, null);
+                var p = app.Panel;
+                var h = p.Handle;
+                p.Location = new Point(-4000, -4000);
+                Bitmap Paint(string hover = null) { p.Relayout(); var b = new Bitmap(p.Width, p.Height); p.PaintForTest(b, hover); return b; }
+                void Draw() { using (Paint()) { } }
+                void Open() { p.Location = new Point(-4000, -4000); p.Show(); Application.DoEvents(); Draw(); }
+
+                Open();
+                Check("pin: button says Keep on top when off", p.TipForTest("ontop") == "Keep on top");
+                Check("pin: tooltips also show while Pour is not the active window", p.ToolTipAlwaysForTest);
+                p.ClickAwayForTest();
+                Check("pin: unpinned, clicking away hides Pour", !p.Visible);
+
+                Open();
+                p.ClickForTest("ontop");
+                Draw();
+                Check("pin: clicking the button pins and saves at once", st.KeepOnTop && Settings.Load(ini).KeepOnTop);
+                Check("pin: button says Stop keeping on top when on", p.TipForTest("ontop") == "Stop keeping on top");
+                p.ClickAwayForTest();
+                Check("pin: pinned, clicking away keeps Pour open and on top", p.Visible && p.TopMost);
+                app.ReleasePanel();
+                Application.DoEvents();
+                Check("pin: pinned, closing a menu keeps Pour open", p.Visible);
+                p.ShowSettings();
+                p.ClickAwayForTest();
+                Check("pin: pinned, the Settings page stays too", p.Visible);
+                p.ShowMain();
+                app.TogglePanel();
+                Check("pin: the tray click still hides a pinned Pour", !p.Visible);
+                Open();
+                Check("pin: compact header keeps its buttons (no close button, as before)", p.HitForTest("hide").IsEmpty && !p.HitForTest("folder").IsEmpty && !p.HitForTest("settings").IsEmpty);
+                p.ClickForTest("settings");
+                Draw();
+                p.ClickForTest("back");
+                p.ClickAwayForTest();
+                Check("pin: Settings and back stay open while pinned", p.Visible);
+                app.TogglePanel();
+                Open();
+                p.Close();
+                Check("pin: Alt+F4 only hides Pour, the window can open again", !p.Visible && !p.IsDisposed);
+
+                Open();
+                p.ClickForTest("ontop");
+                Check("pin: clicking again unpins and saves", !st.KeepOnTop && !Settings.Load(ini).KeepOnTop);
+                bool inside = p.WhilePicking(() =>
+                {
+                    p.ClickAwayForTest();
+                    bool a = p.DialogOpen && p.Visible;
+                    app.TogglePanel();
+                    bool b = p.Visible;
+                    app.ReleasePanel();
+                    Application.DoEvents();
+                    bool c = p.Visible && p.SuppressHide;
+                    p.Close();
+                    return a && b && c && p.Visible;
+                });
+                Check("pin: while a file picker is open, click-away, tray, menus and Alt+F4 leave Pour alone", inside);
+                Check("pin: after the picker Pour behaves as before", !p.DialogOpen && !p.SuppressHide);
+                try { p.WhilePicking<int>(() => throw new InvalidOperationException()); } catch (InvalidOperationException) { }
+                Check("pin: a failing picker does not leave Pour stuck open", !p.DialogOpen && !p.SuppressHide);
+                p.ClickAwayForTest();
+                Check("pin: and clicking away hides it again", !p.Visible);
+
+                // osu! Mode: the button on every page, with the sidebar open and closed
+                st.OsuMode = true;
+                app.RefreshAppearance();
+                foreach (bool wide in new[] { false, true })
+                {
+                    st.NavExpanded = wide;
+                    foreach (var page in new[] { "Downloads", "Download", "Render", "Settings" })
+                    {
+                        if (page == "Downloads") p.SwitchPageForTest(NavPage.Downloads);
+                        else if (page == "Settings") p.SwitchPageForTest(NavPage.Settings);
+                        else { st.OsuView = page.ToLowerInvariant(); p.SwitchPageForTest(NavPage.Osu); }
+                        Draw();
+                        Check("pin: on " + page + " without overlapping, sidebar " + (wide ? "open" : "closed"), !p.PinOverlapsForTest);
+                    }
+                }
+                st.KeepOnTop = true;
+                st.NavExpanded = false;
+                st.OsuView = "render";
+                p.SwitchPageForTest(NavPage.Osu);
+                Open();
+                Check("pin: replay auto-refresh runs while pinned and showing", p.OsuPollActiveForTest);
+                p.ClickAwayForTest();
+                Check("pin: replay auto-refresh keeps running after clicking away", p.Visible && p.OsuPollActiveForTest);
+                p.SwitchPageForTest(NavPage.Downloads);
+                p.ClickAwayForTest();
+                Check("pin: pinned, going from the osu! page to Downloads stays open", p.Visible && !p.OsuPollActiveForTest);
+                Draw();
+                p.ClickForTest("hide");
+                Check("pin: the close button still hides a pinned Pour", !p.Visible && st.KeepOnTop);
+                Open();
+                p.SwitchPageForTest(NavPage.Osu);
+                app.TogglePanel();
+                Check("pin: hiding a pinned Pour stops the replay auto-refresh", !p.Visible && !p.OsuPollActiveForTest);
+
+                // picture: the header in every theme, off / hover / pinned
+                st.OsuView = "download";
+                var shots = new List<Bitmap>();
+                foreach (bool osu in new[] { false, true })
+                    foreach (var mode in new[] { ThemeMode.Dark, ThemeMode.Oled, ThemeMode.Light })
+                    {
+                        st.OsuMode = osu;
+                        app.RefreshAppearance();
+                        p.ApplyTheme(mode);
+                        foreach (var page in osu ? new[] { NavPage.Downloads, NavPage.Osu } : new[] { NavPage.Downloads, NavPage.Settings })
+                        {
+                            p.SwitchPageForTest(page);
+                            foreach (int state in new[] { 0, 1, 2 })
+                            {
+                                st.KeepOnTop = state == 2;
+                                using (var whole = Paint(state == 1 ? "ontop" : null))
+                                    shots.Add(whole.Clone(new Rectangle(0, 0, whole.Width, (int)(whole.Width * 0.14)), whole.PixelFormat));
+                            }
+                        }
+                    }
+                int cw = shots.Max(b => b.Width) + 8, ch = shots.Max(b => b.Height) + 8;
+                using (var sheet = new Bitmap(cw * 3, ch * (shots.Count / 3)))
+                {
+                    using (var g = Graphics.FromImage(sheet))
+                    {
+                        g.Clear(Color.FromArgb(255, 0, 160));
+                        for (int i = 0; i < shots.Count; i++) g.DrawImageUnscaled(shots[i], i % 3 * cw, i / 3 * ch);
+                    }
+                    sheet.Save(Path.Combine(dir, "pin-headers.png"), ImageFormat.Png);
+                }
+                foreach (var b in shots) b.Dispose();
+
+                st.OsuMode = false;
+                st.KeepOnTop = true;
+                app.RefreshAppearance();
+                p.ApplyTheme(ThemeMode.Dark);
+                p.SwitchPageForTest(NavPage.Downloads);
+                using (var whole = Paint()) whole.Save(Path.Combine(dir, "pin-main.png"), ImageFormat.Png);
+
+                // last (it takes the windows down): "Pour.exe --exit" ends the message loop: a pinned, showing panel must not hold it open
+                st.KeepOnTop = true;
+                Open();
+                var loop = new ApplicationContext();
+                bool gaveUp = false;
+                using (var quit = new System.Windows.Forms.Timer { Interval = 150 })
+                using (var watchdog = new System.Windows.Forms.Timer { Interval = 5000 })
+                {
+                    quit.Tick += (o2, e) => { quit.Stop(); loop.ExitThread(); };
+                    watchdog.Tick += (o2, e) => { gaveUp = true; Application.ExitThread(); };
+                    quit.Start(); watchdog.Start();
+                    Application.Run(loop);
+                }
+                Check("pin: exiting works while a pinned Pour is showing", !gaveUp);
+                p.Dispose();
+                Theme.SetMode(ThemeMode.Dark);
+                Theme.SetAccent(Theme.DefaultAccent);
+            }
+            finally { try { Directory.Delete(tmp, true); } catch { } }
         }
 
         static void Save(PourPanel p, string file, bool settings)

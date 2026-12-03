@@ -231,6 +231,19 @@ namespace Pour
             }
         }
 
+        // Keep on top (the pin button), Pulp's icon: two stacked windows, the front one solid
+        public static void DrawOnTopIcon(Graphics g, RectangleF box, Color c, float scale)
+        {
+            float u = Math.Min(box.Width, box.Height) / 16f;   // drawn on a 16-unit grid
+            float x = box.X + (box.Width - 16 * u) / 2, y = box.Y + (box.Height - 16 * u) / 2;
+            float w = Math.Max(1f, 1.4f * scale);
+            var before = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Stroke(g, new RectangleF(x + 5.5f * u, y + 1.5f * u, 9 * u, 9 * u), c, 2 * u, w);
+            Fill(g, new RectangleF(x + 1.5f * u, y + 5.5f * u, 9 * u, 9 * u), c, 2 * u);
+            g.SmoothingMode = before;
+        }
+
         public static void DrawLogo(Graphics g, RectangleF r)
         {
             try

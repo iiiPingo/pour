@@ -371,7 +371,8 @@ namespace Pour
             fIcon = new Font(Theme.IconFont, 11f);
             fIconSmall = new Font(Theme.IconFont, 9.5f);
 
-            tip = new ToolTip { OwnerDraw = true, InitialDelay = 420, ReshowDelay = 120, AutoPopDelay = 5000 };
+            // ShowAlways: a pinned Pour that is not the active window still names its buttons
+            tip = new ToolTip { OwnerDraw = true, ShowAlways = true, InitialDelay = 420, ReshowDelay = 120, AutoPopDelay = 5000 };
             tip.Popup += (o, e) =>
             {
                 try
@@ -863,13 +864,63 @@ namespace Pour
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            // Keep open on osu! tab so Explorer drag-and-drop and render monitoring work cleanly
-            if (!SuppressHide && !windowDragging && activePage != NavPage.Osu && !OsuEngine.IsBusy)
-            {
-                Hide();
-                LastHidden = DateTime.Now;
-            }
+            // Pinned stays. So does the osu! tab, so Explorer drag-and-drop and render monitoring work cleanly
+            if (!app.S.KeepOnTop && !SuppressHide && !windowDragging && activePage != NavPage.Osu && !OsuEngine.IsBusy)
+                Dismiss();
         }
+
+        void Dismiss()
+        {
+            Hide();
+            LastHidden = DateTime.Now;
+        }
+
+        // Alt+F4 only puts the panel away: Pour keeps running in the tray, and the window can open again
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                if (!DialogOpen) Dismiss();
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+
+        // a file or folder picker is up: nothing may hide the panel underneath it
+        int dialogs;
+        public bool DialogOpen => dialogs > 0;
+
+        public T WhilePicking<T>(Func<T> show)
+        {
+            bool before = SuppressHide;
+            dialogs++;
+            SuppressHide = true;
+            try { return show(); }
+            finally { dialogs--; SuppressHide = before; }
+        }
+
+        // tray click or "Open Pour" while a picker is up: bring the picker forward
+        public void FocusDialog()
+        {
+            if (IsHandleCreated) Native.SetForegroundWindow(Native.GetLastActivePopup(Handle));
+        }
+
+        // the pin button, the same as Pulp's Keep on top: off = dim icon, on = accent fill
+        void PinButton(Graphics g, Rectangle r)
+        {
+            bool on = app.S.KeepOnTop, hot = hover == "ontop";
+            var box = Rectangle.Inflate(r, -S(1), -S(1));   // 30 x 30 like Pulp's
+            if (on) Theme.Fill(g, box, hot ? Theme.AccentHover : Theme.Accent, S(8));
+            else if (hot) Theme.Fill(g, box, Theme.CardHover, S(8));
+            float ib = S(16);
+            Theme.DrawOnTopIcon(g, new RectangleF(r.X + (r.Width - ib) / 2f, r.Y + (r.Height - ib) / 2f, ib, ib),
+                on ? Theme.OnAccent : hot ? Theme.Text : Theme.Sub, s);
+            AddHit(r, "ontop", () => app.SetKeepOnTop(!app.S.KeepOnTop), null, on ? "Stop keeping on top" : "Keep on top");
+        }
+
+        // header buttons, 32 wide on a 36 step, slot 0 at the right edge
+        Rectangle HeaderSlot(int fromRight) => new Rectangle(W - Pad - S(32) - fromRight * S(36), S(12), S(32), S(32));
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -877,7 +928,7 @@ namespace Pour
             {
                 e.Handled = e.SuppressKeyPress = true;
                 if (activePage == NavPage.Settings) SwitchPage(NavPage.Downloads);
-                else { Hide(); LastHidden = DateTime.Now; }
+                else Dismiss();
             }
             base.OnKeyDown(e);
         }
@@ -1028,14 +1079,12 @@ namespace Pour
                     : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 using (var d = new OpenFileDialog { Title = "Pick an osu! replay (.osr)", Filter = "osu! replay (*.osr)|*.osr", InitialDirectory = init, CheckFileExists = true })
                 {
-                    SuppressHide = true;
-                    var res = d.ShowDialog(this);
-                    SuppressHide = false;
+                    var res = WhilePicking(() => d.ShowDialog(this));
                     Activate();
                     if (res == DialogResult.OK) LoadReplayFile(d.FileName, null, isManual: true);
                 }
             }
-            catch (Exception ex) { Log.Crash(ex); SuppressHide = false; }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         void PickOsuFolderOverride() => PickOsuFolderOverride(null);
@@ -1058,9 +1107,7 @@ namespace Pour
                     ShowNewFolderButton = false
                 })
                 {
-                    SuppressHide = true;
-                    var res = d.ShowDialog(this);
-                    SuppressHide = false;
+                    var res = WhilePicking(() => d.ShowDialog(this));
                     Activate();
                     if (res == DialogResult.OK)
                     {
@@ -1079,7 +1126,7 @@ namespace Pour
                     }
                 }
             }
-            catch (Exception ex) { Log.Crash(ex); SuppressHide = false; }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         static readonly string[] OsuTargetKeys = { "auto", "lazer", "stable", "both" };
@@ -1218,14 +1265,12 @@ namespace Pour
                     : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 using (var d = new OpenFileDialog { Title = "Import an osu! skin (.osk)", Filter = "osu! skin (*.osk)|*.osk", InitialDirectory = init, CheckFileExists = true })
                 {
-                    SuppressHide = true;
-                    var res = d.ShowDialog(this);
-                    SuppressHide = false;
+                    var res = WhilePicking(() => d.ShowDialog(this));
                     Activate();
                     if (res == DialogResult.OK) ImportOskSkinAsync(d.FileName);
                 }
             }
-            catch (Exception ex) { Log.Crash(ex); SuppressHide = false; }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         async void ImportOskSkinAsync(string oskPath)
@@ -1736,12 +1781,14 @@ namespace Pour
             if (!TopHeaderShowsFolderButton(app.S.OsuMode))
             {
                 TextRenderer.DrawText(g, "Downloads", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
-                IconButton(g, GCancel, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "hide", () => { Hide(); LastHidden = DateTime.Now; }, fIconSmall, tipText: "Hide");
+                PinButton(g, HeaderSlot(1));
+                IconButton(g, GCancel, HeaderSlot(0), "hide", Dismiss, fIconSmall, tipText: "Hide");
             }
             else
             {
                 Theme.DrawLogo(g, new RectangleF(CX, S(14), S(28), S(28)));
                 TextRenderer.DrawText(g, "Pour", fTitle, new Rectangle(CX + S(38), S(12), S(120), S(32)), Theme.Text, L);
+                PinButton(g, HeaderSlot(2));
                 IconButton(g, GFolder, new Rectangle(W - Pad - S(68), S(12), S(32), S(32)), "folder", app.OpenFolder, tipText: "Open Poured videos folder");
                 IconButton(g, GSettings, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "settings", ShowSettings, tipText: "Settings");
             }
@@ -1913,8 +1960,9 @@ namespace Pour
         {
             Segmented(g, new Rectangle(CX, S(11), S(208), S(34)), new[] { "Download", "Render" }, OsuRenderView ? 1 : 0, "osuview",
                 i => ShowOsuView(i == 1 ? "render" : "download"));
-            if (OsuRenderView) IconButton(g, GRetry, new Rectangle(W - Pad - S(68), S(12), S(32), S(32)), "osurefresh", ScanLatestReplay, fIconSmall, tipText: "Refresh latest replay");
-            IconButton(g, GCancel, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "hide", () => { Hide(); LastHidden = DateTime.Now; }, fIconSmall, tipText: "Hide");
+            if (OsuRenderView) IconButton(g, GRetry, HeaderSlot(2), "osurefresh", ScanLatestReplay, fIconSmall, tipText: "Refresh latest replay");
+            PinButton(g, HeaderSlot(1));
+            IconButton(g, GCancel, HeaderSlot(0), "hide", Dismiss, fIconSmall, tipText: "Hide");
             if (OsuRenderView) PaintOsuRender(g);
             else PaintOsuDownload(g);
         }
@@ -2376,12 +2424,14 @@ namespace Pour
             if (st.OsuMode)
             {
                 TextRenderer.DrawText(g, "Settings", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
-                IconButton(g, GCancel, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "hide", () => { Hide(); LastHidden = DateTime.Now; }, fIconSmall, tipText: "Hide");
+                PinButton(g, HeaderSlot(1));
+                IconButton(g, GCancel, HeaderSlot(0), "hide", Dismiss, fIconSmall, tipText: "Hide");
             }
             else
             {
                 IconButton(g, GBack, new Rectangle(CX - S(4), S(12), S(32), S(32)), "back", ShowMain, fIconSmall, tipText: "Back");
                 TextRenderer.DrawText(g, "Settings", fTitle, new Rectangle(CX + S(36), S(12), S(200), S(32)), Theme.Text, L);
+                PinButton(g, HeaderSlot(0));
             }
 
             int maxSet = MaxSettingsScrollPx;
@@ -2657,6 +2707,25 @@ namespace Pour
 
         // test harness: draw the current state to a picture
         internal void SwitchPageForTest(NavPage page) => SwitchPage(page);
+        internal void ClickAwayForTest() => OnDeactivate(EventArgs.Empty);
+        internal Rectangle HitForTest(string key) => hits.LastOrDefault(h => h.Key == key)?.R ?? Rectangle.Empty;
+        internal string TipForTest(string key) => hits.LastOrDefault(h => h.Key == key)?.Tip;
+        internal void ClickForTest(string key) => hits.LastOrDefault(h => h.Key == key)?.Click?.Invoke();
+        internal bool ToolTipAlwaysForTest => tip.ShowAlways;
+        internal bool PinOverlapsForTest
+        {
+            get
+            {
+                var pin = HitForTest("ontop");
+                return pin.IsEmpty || pin.X < NavW || pin.Right > W || hits.Any(h => h.Key != "ontop" && h.R.IntersectsWith(pin));
+            }
+        }
+        internal void PaintForTest(Bitmap b, string hoverKey = null)
+        {
+            hover = hoverKey;
+            DrawToBitmap(b, new Rectangle(0, 0, Width, Height));
+            hover = null;
+        }
         internal void RenderTo(Bitmap b, bool settings) => RenderPageTo(b, settings ? NavPage.Settings : NavPage.Downloads);
 
         internal void RenderPageTo(Bitmap b, NavPage page)
