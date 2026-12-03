@@ -1258,7 +1258,7 @@ namespace Pour
             var dimObj = MiniJson.EnsureObj(bg, "Dim");
             dimObj["Intro"] = Math.Round(dimVal, 2);
             dimObj["Normal"] = Math.Round(dimVal, 2);
-            dimObj["Break"] = Math.Round(Math.Max(0, dimVal - 0.20), 2);
+            dimObj["Breaks"] = Math.Round(Math.Max(0, dimVal - 0.20), 2);
 
             var gameplay = MiniJson.EnsureObj(root, "Gameplay");
             var pp = MiniJson.EnsureObj(gameplay, "PPCounter");

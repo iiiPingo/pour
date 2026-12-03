@@ -137,6 +137,10 @@ namespace Pour
                         && Equals(Obj(json, "Cursor", "Colors")["EnableRainbow"], false));
                     Check("render draws no frame around the play area" + what, Equals(Obj(json, "Gameplay", "Boundaries")["Enabled"], false));
                 }
+            var dimmed = Obj(MiniJson.ParseObject(DanserConfig.BuildSettingsJson(new OsuRenderOptions { Dim = 80 }, false,
+                "{\"Playfield\":{\"Background\":{\"Dim\":{\"Intro\":0,\"Normal\":0.95,\"Breaks\":0.5}}}}")), "Playfield", "Background", "Dim");
+            Check("break dim follows the dim setting, under danser's own key",
+                Math.Abs(Convert.ToDouble(dimmed["Normal"]) - 0.8) < 0.001 && Math.Abs(Convert.ToDouble(dimmed["Breaks"]) - 0.6) < 0.001 && !dimmed.ContainsKey("Break"));
             string kept = DanserConfig.BuildSettingsJson(new OsuRenderOptions(), false, rainbowBase);
             Check("other danser settings are kept", kept.Contains("InnerAlpha") && kept.Contains("RainbowSpeed") && kept.Contains("1.5"));
         }
