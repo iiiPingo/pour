@@ -38,6 +38,7 @@ namespace Pour
                 CvEngineTests(tmp);
                 CvTweakTests(Path.Combine(tmp, "tweaks"));
                 CvArchiveTests(Path.Combine(tmp, "archives"));
+                CvMixTests(Path.Combine(tmp, "mixes"));
                 CvPanelTests(dir, Path.Combine(tmp, "ui"));
             }
             finally
@@ -78,6 +79,31 @@ namespace Pour
             }
         }
 
+        // keeps an .ogg's two header pages and ends the stream at once
+        static byte[] EmptyOgg(byte[] ogg)
+        {
+            int at = 0;
+            for (int page = 0; page < 2; page++)
+            {
+                int n = ogg[at + 26], size = 27 + n;
+                for (int i = 0; i < n; i++) size += ogg[at + 27 + i];
+                at += size;
+            }
+            var end = new byte[29];
+            Array.Copy(ogg, 0, end, 0, 4);
+            end[5] = 4;                                     // last page, at sample 0
+            Array.Copy(ogg, 14, end, 14, 4);                // the same stream
+            end[18] = 2; end[26] = 1; end[27] = 1;
+            uint crc = 0;
+            foreach (byte b in end)
+            {
+                crc ^= (uint)b << 24;
+                for (int k = 0; k < 8; k++) crc = (crc & 0x80000000) != 0 ? (crc << 1) ^ 0x04c11db7 : crc << 1;
+            }
+            Array.Copy(BitConverter.GetBytes(crc), 0, end, 22, 4);
+            return ogg.Take(at).Concat(end).ToArray();
+        }
+
         static int Peak(string wav)
         {
             var d = File.ReadAllBytes(wav);
@@ -114,6 +140,83 @@ namespace Pour
         static bool FromSkin(string dir, string file, string tag) => Has(dir, file) && File.ReadAllText(Path.Combine(dir, file.Replace('/', '\\'))).StartsWith(tag + ":");
 
         static List<ConvertResult> Go(ConvertRequest r) => OsuSkinConverter.Run(r, null, CancellationToken.None);
+
+        // ------------------------------------------------------------ a whole mix saved as one preset
+        static void CvMixTests(string tmp)
+        {
+            foreach (var old in OsuSkinPresetStore.List()) OsuSkinPresetStore.Delete(old);
+            string stable = Path.Combine(tmp, "Skins"), donors = Path.Combine(tmp, "donors");
+            string target = Skin(stable, "Mine", "[General]\r\nName: Mine\r\nCursorExpand: 1\r\n[Colours]\r\nCombo1: 1,2,3\r\nCombo2: 4,5,6\r\n", "T",
+                "normal-hitnormal.ogg", "combobreak.wav", "cursor.png", "cursortrail.png", "hitcircle.png", "followpoint-0.png", "menuhit.wav", "score-0.png");
+            string sounds = Skin(donors, "Sounds", "[General]\r\nLayeredHitSounds: 0\r\n", "S", "normal-hitnormal.wav", "soft-hitclap.wav", "combobreak.wav", "cursor.png");
+            string looks = Skin(donors, "Looks", "[General]\r\nCursorRotate: 0\r\n[Fonts]\r\nHitCirclePrefix: fonts/c\r\n[Colours]\r\nCombo1: 200,100,50\r\n", "L",
+                "cursor.png", "cursor@2x.png", "hitcircle.png", "fonts/c-1.png", "approachcircle.png", "normal-hitnormal.wav");
+
+            ConvertRequest Mix(params KeyValuePair<SkinPart, SkinSlot>[] slots)
+            {
+                var r = new ConvertRequest { Targets = { target }, ToStable = true, StableSkinsDir = stable };
+                foreach (var s in slots) r.Slots[s.Key] = s.Value;
+                return r;
+            }
+            KeyValuePair<SkinPart, SkinSlot> Pick(SkinPart part, string path, string label) => new KeyValuePair<SkinPart, SkinSlot>(part, new SkinSlot(path, label));
+            var live = Mix(Pick(SkinPart.Hitsounds, sounds, "Sounds"), Pick(SkinPart.Cursor, looks, "Looks"), Pick(SkinPart.Gameplay, looks, "Looks"));
+            live.Tweaks.MuteComboBreak = true;
+            live.Tweaks.HideFollowPoints = true;
+            live.Tweaks.SmoothTrail = true;
+            live.Tweaks.CursorExpand = TriState.Off;
+            live.Tweaks.SliderBorder = Color.FromArgb(255, 10, 20, 30);
+            live.Tweaks.Combo[1] = Color.FromArgb(255, 250, 0, 128);
+
+            var saved = OsuSkinPresetStore.SaveMix(live.Slots, live.Tweaks, "  My favourite  ");
+            Check("a mix is saved with its groups, tweaks and sources", saved != null && saved.Mix && saved.Name == "My favourite" && saved.Source == "Sounds, Looks"
+                && saved.Parts == (SkinPart.Hitsounds | SkinPart.Cursor | SkinPart.Gameplay) && saved.Tweaks.Total == live.Tweaks.Total);
+            Check("the mix takes only each pick's own group", FromSkin(saved.Dir, "normal-hitnormal.wav", "S") && FromSkin(saved.Dir, "cursor.png", "L")
+                && FromSkin(saved.Dir, "fonts/c-1.png", "L") && !Has(saved.Dir, "menuhit.wav"));
+            var t = saved.Tweaks;
+            Check("tweaks come back as they were", t.MuteComboBreak && t.HideFollowPoints && t.SmoothTrail && !t.NoTrail && t.CursorExpand == TriState.Off
+                && t.CursorRotate == TriState.Keep && t.CursorPercent == 100 && t.SliderBorder?.ToArgb() == live.Tweaks.SliderBorder.Value.ToArgb()
+                && t.Combo[1]?.ToArgb() == live.Tweaks.Combo[1].Value.ToArgb() && t.Combo[0] == null && t.SliderTrack == null);
+
+            var direct = Go(live).Single();
+            Directory.Move(donors, donors + "-gone");      // the preset must stand on its own
+            var again = Mix();
+            foreach (var part in OsuSkinManifest.Parts.Where(x => (saved.Parts & x) != 0)) again.Slots[part] = new SkinSlot(saved.Dir, saved.Name);
+            again.Tweaks.CopyFrom(saved.Tweaks);
+            var reused = Go(again).Single();
+            Dictionary<string, string> Made(ConvertResult r)
+            {
+                var files = Snapshot(r.FolderPath);
+                string ini = File.ReadAllText(Path.Combine(r.FolderPath, "skin.ini")).Replace(r.Name, "NAME");
+                files["skin.ini"] = string.Join("\n", ini.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).OrderBy(x => x, StringComparer.Ordinal));
+                return files;
+            }
+            Check("converting with the saved mix gives the same skin as the original picks", direct.Ok && reused.Ok && SameFiles(Made(direct), Made(reused)));
+            Check("the new skin is named after the preset", reused.Name == "Mine [My favourite]");
+
+            var renamed = OsuSkinPresetStore.Duplicate(saved);
+            OsuSkinPresetStore.Rename(renamed, "Second");
+            var back = OsuSkinPresetStore.Load(renamed.Dir);
+            Check("renaming and duplicating keep it a mix", back.Mix && back.Name == "Second" && back.Tweaks.Total == saved.Tweaks.Total);
+
+            var only = new TweakSet { HideLighting = true, CursorPercent = 150 };
+            var tweaksOnly = OsuSkinPresetStore.SaveMix(new Dictionary<SkinPart, SkinSlot>(), only, "Just tweaks");
+            Check("tweaks alone can be saved", tweaksOnly != null && tweaksOnly.Mix && tweaksOnly.Parts == SkinPart.None && tweaksOnly.Tweaks.CursorPercent == 150
+                && OsuSkinPresetStore.List().Any(p => p.Id == tweaksOnly.Id));
+            bool refused = false;
+            try { OsuSkinPresetStore.SaveMix(new Dictionary<SkinPart, SkinSlot>(), new TweakSet(), "Nothing"); }
+            catch (InvalidOperationException) { refused = true; }
+            Check("an empty mix is not saved", refused && !Directory.GetDirectories(OsuSkinPresetStore.Root).Any(d => Path.GetFileName(d).StartsWith(".")));
+
+            string osk = OsuSkinPresetStore.ExportOsk(saved, Path.Combine(tmp, "osk"));
+            var names = ZipCheck.Names(osk);
+            Check("an exported mix holds the skin, not Pour's own files", names.Contains("skin.ini") && names.Contains("cursor.png") && names.Contains("combobreak.wav")
+                && !names.Any(n => n == "preset.ini" || n == "tweaks.ini"));
+            string unpacked = Path.Combine(tmp, "unpacked");
+            OsuSkinArchive.Extract(osk, unpacked);
+            Check("the exported mix has its tweaks applied", IsBytes(unpacked, "combobreak.wav", OsuPaths.SilentWav44) && IsBytes(unpacked, "followpoint.png", OsuPaths.TransparentPng1x1));
+            Check("odd tweak lines are ignored", TweakSet.FromLines(new[] { "GainDb=99", "CursorPercent=abc", "Nope=1", "CursorRotate=7", "Combo9=#ffffff", "" }) is TweakSet odd
+                && odd.GainDb == 12 && odd.CursorPercent == 100 && odd.CursorRotate == TriState.Keep && odd.Total == 1);
+        }
 
         // ------------------------------------------------------------ which file belongs where
         static void CvClassifyTests()
@@ -389,6 +492,17 @@ namespace Pour
             gain.Tweaks.GainDb = -6;
             int quiet = Peak(Path.Combine(Go(gain).Single().FolderPath, "soft-hitnormal.wav"));
             Check("-6 dB halves the loudness", quiet > 1500 && quiet < 1800);
+
+            // an .ogg with headers but no sound, as skins use to mute an element
+            string seed = Path.Combine(tmp, "seed.ogg"), mute = Path.Combine(sounds, "normal-sliderwhistle2.ogg");
+            OsuSkinArchive.Run(ffmpeg, "-v error -y -f lavfi -i anullsrc=r=44100:cl=mono -t 0.005 -c:a libvorbis \"" + seed + "\"", tmp, CancellationToken.None, out _, 30000);
+            if (!File.Exists(seed)) { o.WriteLine("note  this ffmpeg can't write .ogg: empty sound not run"); return; }
+            File.WriteAllBytes(mute, EmptyOgg(File.ReadAllBytes(seed)));
+            var silentBytes = File.ReadAllBytes(mute);
+            var muted = Go(gain).Single();
+            string result = Path.Combine(muted.FolderPath, "normal-sliderwhistle2.ogg");
+            Check("a sound with no audio stays readable after a volume change", muted.Ok
+                && (File.ReadAllBytes(result).SequenceEqual(silentBytes) || OsuSkinArchive.Run(ffmpeg, "-v error -i \"" + result + "\" -f null -", tmp, CancellationToken.None, out _, 30000) == 0));
         }
 
         // ------------------------------------------------------------ .osk in and out
@@ -602,6 +716,44 @@ namespace Pour
                 Shot("cv-backups-" + tag);
             }
             Check("Convert keeps the pink accent", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb());
+
+            // save the mix as a preset, then bring it back
+            Theme.SetMode(ThemeMode.Dark);
+            p.ApplyTheme(ThemeMode.Dark);
+            foreach (var old in OsuSkinPresetStore.List()) OsuSkinPresetStore.Delete(old);
+            Click("cvtab0");
+            for (int i = 0; i < 5; i++) p.CvOpenGroupForTest(i, false);
+            p.CvScrollForTest(0);
+            p.CvTweaksForTest.CopyFrom(new TweakSet());
+            foreach (var part in OsuSkinManifest.Parts) p.CvClearSlotForTest(part);
+            p.CvSetTargetsForTest();
+            Draw();
+            Check("nothing mixed: Save preset is off", p.HitForTest("cvsavemix").IsEmpty);
+            p.CvSetSlotForTest(SkinPart.Hitsounds, library[2].Path, library[2].Name);
+            p.CvSetSlotForTest(SkinPart.Cursor, library[3].Path, library[3].Name);
+            p.CvTweaksForTest.HideLighting = true;
+            Draw();
+            Check("a mix can be saved without picking a target", !p.HitForTest("cvsavemix").IsEmpty && p.HitForTest("cvgo").IsEmpty);
+            Check("Save preset and Convert sit side by side", p.CvMixNameForTest == "My mix");
+            p.CvSetTargetsForTest(library[4]);
+            Draw();
+            Check("the two bar buttons don't overlap", !p.HitForTest("cvgo").IsEmpty && p.HitForTest("cvsavemix").Right <= p.HitForTest("cvgo").X);
+            p.CvSaveMixForTest("Evening mix");
+            var done2 = DateTime.Now.AddSeconds(30);
+            while (p.CvSavingForTest && DateTime.Now < done2) { Application.DoEvents(); Thread.Sleep(10); }
+            var made = OsuSkinPresetStore.List().SingleOrDefault();
+            Check("Save preset stores the mix", made != null && made.Mix && made.Name == "Evening mix" && made.Tweaks.HideLighting);
+            Shot("cv-mix-saved");
+            p.CvTweaksForTest.CopyFrom(new TweakSet { Hide300 = true });
+            foreach (var part in OsuSkinManifest.Parts) p.CvClearSlotForTest(part);
+            p.CvSetSlotForTest(SkinPart.Interface, library[0].Path, library[0].Name);
+            Click("cvtab1");
+            Shot("cv-presets-mix");
+            Click("cvpreset" + made.Id);
+            var restored = p.CvRequestForTest;
+            Check("using a saved mix brings back its picks and tweaks, and nothing else",
+                restored.Slots.Count == 2 && restored.Slots.ContainsKey(SkinPart.Hitsounds) && restored.Slots[SkinPart.Cursor].Path == made.Dir
+                && restored.Tweaks.HideLighting && !restored.Tweaks.Hide300);
 
             // popups
             foreach (var mode in new[] { ThemeMode.Dark, ThemeMode.Light })

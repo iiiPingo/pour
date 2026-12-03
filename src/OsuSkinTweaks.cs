@@ -39,6 +39,66 @@ namespace Pour
         public bool Any => Total > 0;
         public bool NeedsFfmpeg => GainDb != 0 || Normalize;
 
+        static System.Reflection.FieldInfo[] Plain => typeof(TweakSet).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(f => f.FieldType == typeof(bool) || f.FieldType == typeof(int) || f.FieldType == typeof(TriState)).ToArray();
+
+        public void CopyFrom(TweakSet other)
+        {
+            foreach (var f in Plain) f.SetValue(this, f.GetValue(other));
+            for (int i = 0; i < Combo.Length; i++) Combo[i] = other.Combo[i];
+            SliderBorder = other.SliderBorder;
+            SliderTrack = other.SliderTrack;
+        }
+
+        public TweakSet Clone()
+        {
+            var t = new TweakSet();
+            t.CopyFrom(this);
+            return t;
+        }
+
+        // only what differs from "off" is written, as readable key=value lines
+        public List<string> ToLines()
+        {
+            var off = new TweakSet();
+            var lines = Plain.Where(f => !Equals(f.GetValue(this), f.GetValue(off)))
+                .Select(f => f.Name + "=" + Convert.ToString(f.GetValue(this), CultureInfo.InvariantCulture)).ToList();
+            Action<string, Color?> colour = (key, c) => { if (c is Color v) lines.Add(key + "=#" + v.R.ToString("X2") + v.G.ToString("X2") + v.B.ToString("X2")); };
+            for (int i = 0; i < Combo.Length; i++) colour("Combo" + (i + 1), Combo[i]);
+            colour("SliderBorder", SliderBorder);
+            colour("SliderTrack", SliderTrack);
+            return lines;
+        }
+
+        // lines that make no sense (a hand edit, a newer version) are skipped
+        public static TweakSet FromLines(IEnumerable<string> lines)
+        {
+            var t = new TweakSet();
+            var plain = Plain;
+            foreach (var line in lines)
+            {
+                int i = line.IndexOf('=');
+                if (i <= 0) continue;
+                string k = line.Substring(0, i).Trim(), v = line.Substring(i + 1).Trim();
+                var f = plain.FirstOrDefault(x => x.Name == k);
+                if (f != null)
+                {
+                    if (f.FieldType == typeof(bool)) { if (bool.TryParse(v, out var on)) f.SetValue(t, on); }
+                    else if (f.FieldType == typeof(int)) { if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)) f.SetValue(t, n); }
+                    else if (Enum.TryParse(v, out TriState state) && Enum.IsDefined(typeof(TriState), state)) f.SetValue(t, state);
+                }
+                else if (Theme.TryHex(v, out var c))
+                {
+                    if (k == "SliderBorder") t.SliderBorder = c;
+                    else if (k == "SliderTrack") t.SliderTrack = c;
+                    else for (int n = 0; n < t.Combo.Length; n++) if (k == "Combo" + (n + 1)) t.Combo[n] = c;
+                }
+            }
+            t.GainDb = Math.Max(-12, Math.Min(12, t.GainDb));
+            t.CursorPercent = Math.Max(50, Math.Min(200, t.CursorPercent));
+            return t;
+        }
+
         static readonly string[] SliderSounds = { "sliderslide", "slidertick", "sliderwhistle" };
         static readonly string[] Banks = { "normal", "soft", "drum" };
 
@@ -200,8 +260,11 @@ namespace Pour
                 try
                 {
                     int code = OsuSkinArchive.Run(ffmpegExe, "-hide_banner -loglevel error -y -i \"" + f + "\" -af " + filter + " -map_metadata -1 \"" + tmp + "\"", dir, ct, out _, 30000);
-                    if (code == 0 && File.Exists(tmp) && new FileInfo(tmp).Length > 0) File.Copy(tmp, f, true);
-                    else failed++;
+                    if (code != 0 || !File.Exists(tmp) || new FileInfo(tmp).Length == 0) { failed++; continue; }
+                    // skins mute things with sounds that hold no audio; ffmpeg writes those back unreadable,
+                    // and osu! would then play its default sound. A tiny result is checked before it is used
+                    if (new FileInfo(tmp).Length < 16384 && OsuSkinArchive.Run(ffmpegExe, "-v error -i \"" + tmp + "\" -f null -", dir, ct, out _, 30000) != 0) continue;
+                    File.Copy(tmp, f, true);
                 }
                 finally { try { File.Delete(tmp); } catch { } }
             }

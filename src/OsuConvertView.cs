@@ -768,8 +768,55 @@ namespace Pour
                 TextRenderer.DrawText(g, detail, fSmall, new Rectangle(field.X + S(2), field.Y, field.Width - S(4), field.Height), Theme.Dim, L);
             }
 
+            // saving the mix needs no target: it is what gets swapped and tweaked
+            int saveW = S(118), gap = S(6);
+            var save = new Rectangle(button.X, button.Y, saveW, button.Height);
+            Button(g, save, cvPresetBusy ? "Saving" : "Save preset", null, "cvsavemix", () => CvAskSaveMix(button), false,
+                !cvPresetBusy && (cvSlots.Count > 0 || cvTweaks.Any), true, tipText: "Keep these picks and tweaks as a preset");
             string label = cvTargets.Count > 1 ? "Convert " + cvTargets.Count + " skins" : "Convert";
-            Button(g, button, label, GCheck, "cvgo", StartConvert, true, problem == null);
+            Button(g, new Rectangle(save.Right + gap, button.Y, button.Width - saveW - gap, button.Height), label, GCheck, "cvgo", StartConvert, true, problem == null);
+        }
+
+        string CvMixName()
+        {
+            var labels = cvSlots.Values.Select(x => x.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            string wanted = cvSlots.Count == 0 ? "My tweaks" : labels.Count == 1 ? labels[0] + " mix" : "My mix";
+            if (wanted.Length > 70) wanted = "My mix";
+            string name = wanted;
+            for (int i = 2; cvPresets.Any(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase)); i++) name = wanted + " " + i;
+            return name;
+        }
+
+        void CvAskSaveMix(Rectangle anchor)
+        {
+            cvPresets = OsuSkinPresetStore.List();
+            CvInput(anchor, "Save mix as preset", CvMixName(), false, CvSaveMix, null);
+        }
+
+        async void CvSaveMix(string name)
+        {
+            if (cvPresetBusy || (cvSlots.Count == 0 && !cvTweaks.Any)) return;
+            var cts = new CancellationTokenSource();
+            cvPresetCts = cts;
+            cvPresetBusy = true;
+            cvAudioNote = "Saving preset…";
+            Invalidate();
+            try
+            {
+                var slots = new Dictionary<SkinPart, SkinSlot>(cvSlots);
+                var tweaks = cvTweaks.Clone();
+                var made = await Task.Run(() => OsuSkinPresetStore.SaveMix(slots, tweaks, name, cts.Token));
+                cvAudioNote = "Saved " + made.Name + ". It's in Presets";
+            }
+            catch (OperationCanceledException) { cvAudioNote = "Canceled"; }
+            catch (Exception ex) { Log.Crash(ex); cvAudioNote = ex.Message; }
+            finally
+            {
+                cvPresetBusy = false;
+                cts.Dispose();
+                if (cvPresetCts == cts) cvPresetCts = null;
+                if (!IsDisposed) { cvPresets = OsuSkinPresetStore.List(); Invalidate(); }
+            }
         }
 
         void PaintCvDone(Graphics g, int top, Rectangle line, Rectangle button)
@@ -1029,7 +1076,7 @@ namespace Pour
         void CvWholePresetMenu(Rectangle anchor)
         {
             var list = cvPresets.ToList();
-            CvMenu(anchor, list.Select(p => new DropdownItem(p.Name, CvPartsBadge(p.Parts))).ToList(), -1, S(290), i => CvUsePreset(list[i]));
+            CvMenu(anchor, list.Select(p => new DropdownItem(p.Name, p.Mix ? "Mix" : CvPartsBadge(p.Parts))).ToList(), -1, S(290), i => CvUsePreset(list[i]));
         }
 
         static string CvPartsBadge(SkinPart parts)
@@ -1040,6 +1087,12 @@ namespace Pour
 
         void CvUsePreset(SkinPreset p)
         {
+            // a saved mix comes back exactly: other groups return to Keep and the tweaks are its own
+            if (p.Mix)
+            {
+                cvSlots.Clear();
+                cvTweaks.CopyFrom(p.Tweaks ?? new TweakSet());
+            }
             foreach (var part in OsuSkinManifest.Parts.Where(x => (p.Parts & x) != 0)) cvSlots[part] = new SkinSlot(p.Dir, p.Name);
             CvChanged();
         }
@@ -1131,8 +1184,12 @@ namespace Pour
             bool audio = (p.Parts & (SkinPart.Hitsounds | SkinPart.MenuAudio)) != 0;
             int right = r.Right - S(40) - (audio ? S(32) : 0);
             TextRenderer.DrawText(g, p.Name, fBody, new Rectangle(r.X + S(12), r.Y + S(5), right - r.X - S(16), S(21)), Theme.Text, L | Direction(p.Name));
-            string sub = (p.Parts == SkinPart.All ? "All five groups" : string.Join(", ", OsuSkinManifest.Parts.Where(x => (p.Parts & x) != 0).Select(OsuSkinManifest.ShortLabel)))
-                + "  ·  " + p.Files + (p.Files == 1 ? " file" : " files") + "  ·  from " + p.Source;
+            string groups = p.Parts == SkinPart.All ? "All five groups" : string.Join(", ", OsuSkinManifest.Parts.Where(x => (p.Parts & x) != 0).Select(OsuSkinManifest.ShortLabel));
+            int tweaked = p.Tweaks?.Total ?? 0;
+            string tweakText = tweaked == 0 ? "" : tweaked + (tweaked == 1 ? " tweak" : " tweaks");
+            string sub = p.Mix
+                ? string.Join("  ·  ", new[] { "Mix", groups, tweakText, p.Source.Length > 0 ? "from " + p.Source : "" }.Where(x => x.Length > 0))
+                : groups + "  ·  " + p.Files + (p.Files == 1 ? " file" : " files") + "  ·  from " + p.Source;
             TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(12), r.Y + S(27), right - r.X - S(16), S(17)), Theme.Sub, L);
             if (audio)
             {
@@ -1193,7 +1250,8 @@ namespace Pour
             try
             {
                 string dir = CvOskDir;
-                string made = await Task.Run(() => OsuSkinPresetStore.ExportOsk(p, dir, cts.Token));
+                string ffmpeg = CvFfmpeg;
+                string made = await Task.Run(() => OsuSkinPresetStore.ExportOsk(p, dir, cts.Token, ffmpeg));
                 cvPresetNote = "Exported " + Path.GetFileName(made);
                 if (Visible) app.ShowFileInFolder(made, dir);
             }
@@ -1305,6 +1363,10 @@ namespace Pour
         internal void CvScrollForTest(int px) { cvScrollPx = cvScrollGoal = px; Invalidate(); }
         internal TweakSet CvTweaksForTest => cvTweaks;
         internal CancellationTokenSource CvRunForTest => cvCts;
+        internal void CvSaveMixForTest(string name) => CvSaveMix(name);
+        internal void CvClearSlotForTest(SkinPart part) { cvSlots.Remove(part); CvChanged(); }
+        internal string CvMixNameForTest => CvMixName();
+        internal bool CvSavingForTest => cvPresetBusy;
         internal ConvertRequest CvRequestForTest => CvRequest();
         internal void CvSetResultsForTest(List<ConvertResult> results) { cvResults = results; CvSyncInputs(); Invalidate(); }
         internal void CvSetBusyForTest(bool busy, string status = "", double progress = 0)
