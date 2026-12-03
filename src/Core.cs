@@ -74,6 +74,11 @@ namespace Pour
         public bool OsuStoryboard = false;
         public bool OsuCleanPlay = false;
         public int OsuVolume = 80;
+        public string OsuView = "download";  // download | render
+        public string OsuTarget = "auto";    // auto | lazer | stable | both
+        public bool OsuMapVideo = false;
+        public bool OsuLaunch = false;       // start lazer to import (off: wait until it is opened)
+        public string OsuLazerApp = "";      // custom lazer install folder (OsuLazerDir is its data folder)
 
         public DateTime LastUpdate = DateTime.MinValue;
         public bool FirstRun;
@@ -124,6 +129,11 @@ namespace Pour
                         case "osustoryboard": s.OsuStoryboard = v == "1"; break;
                         case "osucleanplay": s.OsuCleanPlay = v == "1"; break;
                         case "osuvolume": if (int.TryParse(v, out int vol)) s.OsuVolume = Math.Max(0, Math.Min(100, vol)); break;
+                        case "osuview": if (v == "download" || v == "render") s.OsuView = v; break;
+                        case "osutarget": if (new[] { "auto", "lazer", "stable", "both" }.Contains(v)) s.OsuTarget = v; break;
+                        case "osumapvideo": s.OsuMapVideo = v == "1"; break;
+                        case "osulazerapp": s.OsuLazerApp = v; break;
+                        case "osulaunch": s.OsuLaunch = v == "1"; break;
                         case "lastupdate": if (long.TryParse(v, out long t)) s.LastUpdate = new DateTime(t); break;
                     }
                 }
@@ -153,7 +163,8 @@ namespace Pour
                     "osustabledir=" + OsuStableDir, "osulazerdir=" + OsuLazerDir,
                     "osuskin=" + OsuSkin, "osuquality=" + OsuQuality,
                     "osudim=" + OsuDim, "osupp=" + B(OsuPp), "osuhiterror=" + B(OsuHitError),
-                    "osustoryboard=" + B(OsuStoryboard), "osucleanplay=" + B(OsuCleanPlay), "osuvolume=" + OsuVolume
+                    "osustoryboard=" + B(OsuStoryboard), "osucleanplay=" + B(OsuCleanPlay), "osuvolume=" + OsuVolume,
+                    "osuview=" + OsuView, "osutarget=" + OsuTarget, "osumapvideo=" + B(OsuMapVideo), "osulazerapp=" + OsuLazerApp, "osulaunch=" + B(OsuLaunch)
                 }), Encoding.UTF8);
             }
             catch { }
@@ -463,6 +474,16 @@ namespace Pour
         public bool CancelRequested, RemoveAfter;
         public bool OpenWhenDone;        // "Pour & open" on one link
         public int OpenGroup;            // "Pour & open" on several links: the folder opens once when all are finished
+        public OsuLink Osu;              // set for osu! beatmap and skin links: no yt-dlp involved
+        public CancellationTokenSource Cts;
+        public string Note;              // osu!: where it went
+        public string HeldPath;          // osu!: downloaded, waiting for the game to be opened
+        public bool Waiting => HeldPath != null && State == JobState.Done;
+        public bool Finished => !Active && !Waiting;
+
+        public bool IsOsu => Osu != null;
+        public bool NeedsBrowser => Osu != null && (Osu.Kind == OsuKind.Browser || (Osu.Kind == OsuKind.Skin && State == JobState.Failed));
+        public string OsuLabel => Osu == null ? null : Osu.Kind == OsuKind.Map ? "osu! beatmap" : "osu! skin";
 
         // a playlist result opens its folder; a single video or song opens itself
         public bool OpensFolder => FilesDone > 1 || (Playlist && Count > 1);
@@ -483,6 +504,9 @@ namespace Pour
         readonly SynchronizationContext ui;
         readonly Settings s;
         public bool ToolsReady;
+        // swapped out by the tests, which never go online
+        internal Func<OsuLink, OsuGetOptions, Action<string, double>, Action<string>, CancellationToken, Task<OsuGetResult>> RunOsu =
+            (link, options, progress, title, ct) => OsuGet.RunAsync(link, options, progress, title, ct);
 
         public Downloader(Settings settings)
         {
@@ -497,6 +521,8 @@ namespace Pour
 
         public Job Add(string url, bool openWhenDone = false, int openGroup = 0)
         {
+            var osu = OsuLink.Parse(url);
+            if (osu.Kind != OsuKind.None) return AddOsuJob(osu);
             var running = Jobs.FirstOrDefault(x => x.Active && x.Url == url);
             if (running != null)
             {
@@ -512,6 +538,32 @@ namespace Pour
                 j.ClipFrom = from; j.ClipTo = to;
             }
             Jobs.Insert(0, j);
+            Pump();
+            return j;
+        }
+
+        // from the osu! Download view: anything that isn't a map is meant to be a skin
+        public Job AddOsu(string url)
+        {
+            var osu = OsuLink.Parse(url, true);
+            return osu.Kind == OsuKind.None ? null : AddOsuJob(osu);
+        }
+
+        Job AddOsuJob(OsuLink osu)
+        {
+            if (HasActive(osu.Url) || Jobs.Any(x => x.Waiting && x.Url == osu.Url)) return null;
+            var j = new Job { Url = osu.Url, Osu = osu };
+            Jobs.Insert(0, j);
+            if (osu.Kind == OsuKind.Browser)
+            {
+                // nothing to download: the row only offers the browser
+                string name = OsuLink.BrowserHostName(osu.Host);
+                j.State = JobState.Failed;
+                j.Error = name != null ? name + " links have to be downloaded in the browser" : "This site has to be downloaded in the browser";
+                Raise();
+                Finished?.Invoke(j);
+                return j;
+            }
             Pump();
             return j;
         }
@@ -541,13 +593,11 @@ namespace Pour
 
         public void Pump()
         {
-            if (ToolsReady)
+            int running = Jobs.Count(j => j.State == JobState.Running);
+            for (int i = Jobs.Count - 1; i >= 0 && running < s.Parallel; i--)
             {
-                int running = Jobs.Count(j => j.State == JobState.Running);
-                for (int i = Jobs.Count - 1; i >= 0 && running < s.Parallel; i--)
-                {
-                    if (Jobs[i].State == JobState.Queued) { Start(Jobs[i]); running++; }
-                }
+                // osu! downloads don't wait for yt-dlp and ffmpeg
+                if (i < Jobs.Count && Jobs[i].State == JobState.Queued && (ToolsReady || Jobs[i].IsOsu)) { Start(Jobs[i]); running++; }
             }
             Raise();
         }
@@ -557,6 +607,7 @@ namespace Pour
             if (j.State == JobState.Queued) { j.State = JobState.Canceled; Raise(); return; }
             if (j.State != JobState.Running) return;
             j.CancelRequested = true;
+            if (j.IsOsu) { j.Cts?.Cancel(); Raise(); return; }
             var proc = j.Proc;
             Task.Run(() => KillTree(proc));     // taskkill can take seconds: never on the UI thread
             Raise();
@@ -564,7 +615,8 @@ namespace Pour
 
         public void Retry(Job j)
         {
-            if (j.Active) return;
+            if (j.Active || (j.Osu != null && j.Osu.Kind == OsuKind.Browser)) return;
+            DropHeld(j);
             j.State = JobState.Queued; j.Error = null; j.Progress = 0; j.Phase = ""; j.CancelRequested = false;
             j.Speed = j.Eta = double.NaN;
             Pump();
@@ -573,19 +625,53 @@ namespace Pour
         public void Remove(Job j)
         {
             if (j.State == JobState.Running) { j.RemoveAfter = true; Cancel(j); return; }
+            DropHeld(j);
             Jobs.Remove(j);
             Raise();
         }
 
         public void ClearFinished()
         {
-            Jobs.RemoveAll(j => !j.Active);
+            Jobs.RemoveAll(j => j.Finished);
+            Raise();
+        }
+
+        static void DropHeld(Job j)
+        {
+            if (j.HeldPath == null) return;
+            OsuGet.Discard(j.HeldPath);
+            j.HeldPath = null;
+        }
+
+        // files still waiting from last time get their rows back
+        public void RestoreWaiting()
+        {
+            foreach (var held in OsuGet.Waiting())
+            {
+                if (Jobs.Any(j => j.HeldPath == held)) continue;
+                string url = OsuGet.LinkOf(held);
+                bool skin = held.EndsWith(".osk", StringComparison.OrdinalIgnoreCase);
+                var link = OsuLink.Parse(url, skin);
+                if (link.Kind == OsuKind.None || link.Kind == OsuKind.Browser) link = new OsuLink { Kind = skin ? OsuKind.Skin : OsuKind.Map, Url = url };
+                Jobs.Add(new Job
+                {
+                    Url = url, Osu = link, State = JobState.Done, Progress = 1, HeldPath = held, Note = "Waiting for you to open osu!",
+                    Title = skin ? Path.GetFileNameWithoutExtension(held) : Regex.Replace(OsuGet.TitleFromFileName(held, link.SetId) ?? Path.GetFileNameWithoutExtension(held), @"^\d+\s+", "")
+                });
+            }
+            Raise();
+        }
+
+        public void Delivered(IEnumerable<OsuDelivered> sent)
+        {
+            foreach (var d in sent)
+                foreach (var j in Jobs.Where(x => x.HeldPath == d.HeldPath).ToList()) { j.HeldPath = null; j.Note = d.Note; }
             Raise();
         }
 
         public void KillAll()
         {
-            foreach (var j in Jobs.Where(j => j.State == JobState.Running)) { j.CancelRequested = true; KillTree(j.Proc); }
+            foreach (var j in Jobs.Where(j => j.State == JobState.Running)) { j.CancelRequested = true; j.Cts?.Cancel(); KillTree(j.Proc); }
         }
 
         public static void KillTree(Process p)
@@ -672,6 +758,7 @@ namespace Pour
         {
             j.State = JobState.Running; j.Progress = -1; j.Phase = "Starting"; j.Error = null; j.FilesDone = 0;
             j.FilePath = null; j.Index = j.Count = 0; j.Total = double.NaN;     // a retry must not reuse the last run's file
+            if (j.IsOsu) { StartOsu(j); return; }
             try
             {
                 Directory.CreateDirectory(s.Folder);
@@ -711,6 +798,43 @@ namespace Pour
                 CleanTemp(j);
                 Finished?.Invoke(j);
             }
+        }
+
+        void StartOsu(Job j)
+        {
+            j.Note = null;
+            var cts = j.Cts = new CancellationTokenSource();
+            var options = OsuGetOptions.From(s);
+            var link = j.Osu;
+            Task.Run(async () =>
+            {
+                OsuGetResult result = null;
+                string error = null;
+                try
+                {
+                    result = await RunOsu(link, options,
+                        (phase, p) => Post(() => { if (j.Cts == cts && j.State == JobState.Running) { j.Phase = phase; j.Progress = p; Raise(); } }),
+                        title => Post(() => { j.Title = title; Raise(); }),
+                        cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { Log.Crash(ex); error = ex.Message; }
+                Post(() =>
+                {
+                    if (j.Cts != cts) return;
+                    j.Cts = null; cts.Dispose();
+                    if (result != null)
+                    {
+                        j.Note = result.Note; j.FilePath = result.FilePath; j.CancelRequested = false;
+                        j.HeldPath = result.HeldPath;
+                        // handed over between the download finishing and this row hearing about it
+                        if (j.HeldPath != null && !File.Exists(j.HeldPath)) { j.HeldPath = null; j.Note = "Sent to osu!"; }
+                        if (j.RemoveAfter) DropHeld(j);
+                    }
+                    else j.Error = error ?? "Download stopped";
+                    Finish(j, result != null ? 0 : 1);
+                });
+            });
         }
 
         public const string GifFilter = "fps=15,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle";

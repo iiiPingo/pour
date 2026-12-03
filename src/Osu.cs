@@ -2282,7 +2282,7 @@ namespace Pour
             }
         }
 
-        static HttpClient CreateHttpClient(HttpMessageHandler handler, int timeoutSec = 30)
+        public static HttpClient CreateHttpClient(HttpMessageHandler handler, int timeoutSec = 30)
         {
             var client = handler != null ? new HttpClient(handler, false) : new HttpClient();
             client.Timeout = TimeSpan.FromSeconds(timeoutSec);
@@ -2387,35 +2387,10 @@ namespace Pour
                     foreach (var url in new[] { CatboyOszPrefix + setId, NerinyanOszPrefix + setId })
                     {
                         ct.ThrowIfCancellationRequested();
-                        try
+                        if (await OsuGet.DownloadToFileAsync(http, url, tempZip, (got, total) =>
                         {
-                            using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-                            {
-                                if (!resp.IsSuccessStatusCode) continue;
-                                long total = resp.Content.Headers.ContentLength ?? -1;
-                                using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                                using (var dst = File.Create(tempZip))
-                                {
-                                    byte[] buf = new byte[65536];
-                                    long got = 0;
-                                    int n;
-                                    while ((n = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
-                                    {
-                                        await dst.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
-                                        got += n;
-                                        if (total > 0) progress?.Invoke("Downloading beatmap · " + (int)(got * 100 / total) + "%", Math.Max(0, Math.Min(1, (double)got / total)));
-                                    }
-                                }
-                                if (File.Exists(tempZip) && new FileInfo(tempZip).Length >= 32)
-                                {
-                                    downloaded = true;
-                                    break;
-                                }
-                            }
-                        }
-                        catch (OperationCanceledException) { throw; }
-                        catch { }
-                        try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+                            if (total > 0) progress?.Invoke("Downloading beatmap · " + (int)(got * 100 / total) + "%", Math.Max(0, Math.Min(1, (double)got / total)));
+                        }, ct).ConfigureAwait(false)) { downloaded = true; break; }
                     }
                 }
 

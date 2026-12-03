@@ -103,6 +103,9 @@ namespace Pour
         readonly ContextMenuStrip menu;
         readonly MsgWindow msg;
         readonly System.Windows.Forms.Timer tick;
+        // only runs while a download is waiting for osu! to be opened
+        readonly System.Windows.Forms.Timer osuWait = new System.Windows.Forms.Timer { Interval = 3000 };
+        bool delivering;
         Action balloonAction;
         DateTime balloonShown = DateTime.MinValue;
         string lastClip;
@@ -151,6 +154,9 @@ namespace Pour
                 UpdateTray();
             };
             Dl.Finished += OnFinished;
+            osuWait.Tick += (o, e) => DeliverOsu();
+            Dl.RestoreWaiting();
+            if (Dl.Jobs.Any(j => j.Waiting)) osuWait.Start();
 
             tick = new System.Windows.Forms.Timer { Interval = 400 };
             tick.Tick += (o, e) => { try { UpdateTray(); } catch (Exception ex) { Log.Crash(ex); } };
@@ -174,6 +180,7 @@ namespace Pour
         async Task SetupAsync()
         {
             StatusIsError = false;
+            _ = Task.Run(() => OsuGet.CleanTemp());
             try
             {
                 if (!Tools.Ready || !File.Exists(Tools.YtDlp)) SetStatus("Setting up…");
@@ -260,13 +267,45 @@ namespace Pour
 
         void OnFinished(Job j)
         {
+            if (j.Waiting) osuWait.Start();
             if (!Dl.Jobs.Any(x => x.State == JobState.Running)) { flashUntil = DateTime.Now.AddSeconds(4); flashError = j.State == JobState.Failed; }
             UpdateTray();
             if (j.State == JobState.Done && j.OpenWhenDone) { j.OpenWhenDone = false; OpenResult(j); return; }
             if (j.State == JobState.Done && j.OpenGroup > 0) return;    // the folder opens when the whole batch is done
             if (Panel.Visible) return;
+            if (j.IsOsu)
+            {
+                if (j.State == JobState.Done) Balloon(j.DisplayTitle, j.Note, ToolTipIcon.None, ShowPanel);
+                else if (j.NeedsBrowser) Balloon("Click to open in the browser", j.Error, ToolTipIcon.Info, () => OpenLink(j.Url));
+                else if (j.State == JobState.Failed) Balloon("Couldn't get that", j.Error ?? j.DisplayTitle, ToolTipIcon.Warning, ShowPanel);
+                return;
+            }
             if (j.State == JobState.Done) Balloon("Poured", j.DisplayTitle, ToolTipIcon.None, () => ShowInFolder(j));
             else if (j.State == JobState.Failed) Balloon("Couldn't pour that", j.Error ?? j.DisplayTitle, ToolTipIcon.Warning, ShowPanel);
+        }
+
+        async void DeliverOsu()
+        {
+            if (delivering) return;
+            delivering = true;
+            try
+            {
+                var sent = await Task.Run(() => OsuGet.DeliverWaiting());
+                if (sent.Count > 0)
+                {
+                    Dl.Delivered(sent);
+                    if (!Panel.Visible) Balloon(sent[0].Note, sent.Count == 1 ? "1 download" : sent.Count + " downloads", ToolTipIcon.None, ShowPanel);
+                }
+                if (OsuGet.Waiting().Count == 0) osuWait.Stop();
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+            finally { delivering = false; }
+        }
+
+        public void OpenLazer()
+        {
+            var options = OsuGetOptions.From(S);
+            Task.Run(() => { try { OsuGet.OpenLazer(options); } catch (Exception ex) { Log.Crash(ex); } });
         }
 
         // ------------------------------------------------------------ clipboard + hotkey
@@ -292,7 +331,9 @@ namespace Pour
             if (Panel.Visible) { Panel.SetUrl(string.Join(" ", urls)); return; }
             if (urls.All(Dl.HasActive)) return;
             string what = urls.Count == 1 ? "Click to pour it" : "Click to pour all " + urls.Count;
-            Balloon("Link copied", what + " as " + S.FormatLabel(S.Mp3, S.Quality) + ".", ToolTipIcon.None, () =>
+            string how = " as " + S.FormatLabel(S.Mp3, S.Quality) + ".";
+            if (urls.All(u => OsuLink.Parse(u).Kind != OsuKind.None)) { what = "Click to add " + (urls.Count == 1 ? "it" : "all " + urls.Count) + " to osu!"; how = "."; }
+            Balloon("Link copied", what + how, ToolTipIcon.None, () =>
             {
                 foreach (var u in urls) Dl.Add(u);
             });
@@ -302,9 +343,12 @@ namespace Pour
         {
             var urls = Fmt.OnlyUrls(ReadClipboard());
             if (urls.Count == 0) { ShowPanel(); return; }
-            int added = urls.Count(u => Dl.Add(u) != null);
+            var jobs = urls.Select(u => Dl.Add(u)).Where(j => j != null).ToList();
+            int added = jobs.Count;
+            if (added > 0 && jobs.All(j => j.Osu != null && j.Osu.Kind == OsuKind.Browser)) return;    // its own notification is already up
+            string label = urls.All(u => OsuLink.Parse(u).Kind != OsuKind.None) ? "osu!" : S.FormatLabel(S.Mp3, S.Quality);
             if (!Panel.Visible)
-                Balloon(added > 0 ? "Pouring" : "Already pouring", (added == 1 ? Fmt.ShortUrl(urls[0]) : added + " links") + " · " + S.FormatLabel(S.Mp3, S.Quality), ToolTipIcon.None, ShowPanel);
+                Balloon(added > 0 ? "Pouring" : "Already pouring", (added == 1 ? Fmt.ShortUrl(urls[0]) : added + " links") + " · " + label, ToolTipIcon.None, ShowPanel);
         }
 
         // ------------------------------------------------------------ actions
@@ -390,6 +434,16 @@ namespace Pour
         }
 
         public void ShowInFolder(Job j) => ShowFileInFolder(j.FilePath);
+
+        public void OpenLink(string url)
+        {
+            try
+            {
+                if (Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
+                    Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
 
         public void ChangeFolder()
         {
@@ -480,7 +534,13 @@ namespace Pour
         public void ShowRowMenu(Form owner, Job j, Point screen)
         {
             var m = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = menu.Font, ShowImageMargin = false };
-            if (j.State == JobState.Done)
+            if (j.IsOsu)
+            {
+                if (j.Waiting) m.Items.Add(Item("Open lazer now", OpenLazer));
+                m.Items.Add(Item("Open in browser", () => OpenLink(j.Url)));
+                if (!string.IsNullOrEmpty(j.FilePath)) m.Items.Add(Item("Show in folder", () => ShowInFolder(j)));
+            }
+            else if (j.State == JobState.Done)
             {
                 m.Items.Add(Item("Open", () => OpenResult(j)));
                 m.Items.Add(Item("Show in folder", () => ShowInFolder(j)));
@@ -489,8 +549,8 @@ namespace Pour
             if (j.Active) m.Items.Add(Item("Cancel", () => Dl.Cancel(j)));
             else
             {
-                m.Items.Add(Item(j.State == JobState.Done ? "Download again" : "Retry", () => Dl.Retry(j)));
-                m.Items.Add(Item("Remove from list", () => Dl.Remove(j)));
+                if (j.Osu == null || j.Osu.Kind != OsuKind.Browser) m.Items.Add(Item(j.State == JobState.Done ? "Download again" : "Retry", () => Dl.Retry(j)));
+                m.Items.Add(Item(j.Waiting ? "Don't import" : "Remove from list", () => Dl.Remove(j)));
             }
             Panel.SuppressHide = true;
             m.Closed += (o, e) => { ReleasePanel(); Panel.BeginInvoke((Action)m.Dispose); };

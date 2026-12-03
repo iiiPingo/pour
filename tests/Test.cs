@@ -99,8 +99,232 @@ namespace Pour
                 Check("GIF never overwrites", Path.GetFileName(Downloader.FreeGifPath(tmp, "Clip")) == "Clip (2).gif");
 
                 OsuTests(tmp);
+                OsuGetTests(tmp);
             }
             finally { Directory.Delete(tmp, true); }
+        }
+
+        static void OsuGetTests(string tmp)
+        {
+            // links
+            var l = OsuLink.Parse("https://osu.ppy.sh/beatmapsets/2282701#osu/4867578");
+            Check("beatmapset link", l.Kind == OsuKind.Map && l.SetId == 2282701 && l.BeatmapId == 0);
+            Check("/s/ link", OsuLink.Parse("https://osu.ppy.sh/s/39804").SetId == 39804);
+            Check("/beatmaps/ link", OsuLink.Parse("https://osu.ppy.sh/beatmaps/4867578").BeatmapId == 4867578);
+            Check("/b/ link with a mode query", OsuLink.Parse("https://old.ppy.sh/b/129891?m=0").BeatmapId == 129891);
+            Check("legacy /p/beatmap link", OsuLink.Parse("https://osu.ppy.sh/p/beatmap?s=41823").SetId == 41823);
+            Check("other osu! pages are left alone", OsuLink.Parse("https://osu.ppy.sh/users/2").Kind == OsuKind.None && OsuLink.Parse("https://osu.ppy.sh/beatmapsets?q=x").Kind == OsuKind.None);
+            Check("videos stay with yt-dlp", OsuLink.Parse("https://www.youtube.com/watch?v=abc").Kind == OsuKind.None);
+            Check("direct .osk", OsuLink.Parse("https://example.com/skins/My%20Skin.osk?x=1").Kind == OsuKind.Skin);
+            Check("GitHub blob becomes raw", OsuLink.Parse("https://github.com/a/b/blob/main/Skin.osk").DirectUrl == "https://github.com/a/b/raw/main/Skin.osk");
+            Check("GitHub release download", OsuLink.Parse("https://github.com/a/b/releases/download/v1/Skin.osk").Kind == OsuKind.Skin);
+            Check("a GitHub release page is only a skin in the osu! view",
+                OsuLink.Parse("https://github.com/a/b/releases/tag/v2").Kind == OsuKind.None
+                && OsuLink.Parse("https://github.com/a/b/releases/tag/v2", true).GitHubApi == "https://api.github.com/repos/a/b/releases/tags/v2"
+                && OsuLink.Parse("https://github.com/a/b/releases/latest", true).GitHubApi == "https://api.github.com/repos/a/b/releases/latest");
+            string drive = "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMn&export=download&confirm=t";
+            Check("Google Drive file link", OsuLink.Parse("https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=sharing", true).DirectUrl == drive);
+            Check("Google Drive open link", OsuLink.Parse("https://drive.google.com/open?id=1AbCdEfGhIjKlMn", true).DirectUrl == drive);
+            Check("Drive in normal pasting stays with yt-dlp", OsuLink.Parse("https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view").Kind == OsuKind.None);
+            Check("Mega and MediaFire go to the browser",
+                OsuLink.Parse("https://mega.nz/file/abc#key", true).Kind == OsuKind.Browser
+                && OsuLink.Parse("https://www.mediafire.com/file/q1/Skin.osk/file").Kind == OsuKind.Browser);
+            Check("unknown host in the osu! view goes to the browser", OsuLink.Parse("https://skins.example.com/skin/55", true).Kind == OsuKind.Browser);
+            Check("GitHub asset prefers .osk", OsuGet.PickGitHubAsset("{\"assets\":[{\"browser_download_url\":\"https://github.com/a/b/releases/download/v1/x.zip\"},{\"browser_download_url\":\"https://github.com/a/b/releases/download/v1/x.osk\"}]}") == "https://github.com/a/b/releases/download/v1/x.osk");
+
+            // mirrors
+            Check("Catboy no-video address", OsuGet.Mirrors[0].Url(5, false) == "https://catboy.best/d/5n" && OsuGet.Mirrors[0].Url(5, true) == "https://catboy.best/d/5");
+            Check("osu.direct no-video address", OsuGet.Mirrors[1].Url(5, false) == "https://osu.direct/api/d/5?noVideo=1");
+            Check("server names can't leave the folder", OsuGet.SafeFileName("..\\..\\evil.osz", "x", ".osz") == "evil.osz" && OsuGet.SafeFileName("..", "77", ".osz") == "77.osz" && OsuGet.SafeFileName("CON", "x", ".osk") == "_CON.osk" && OsuGet.SafeFileName("a\"b.exe", "x", ".osz") == "ab.exe.osz");
+            Check("title from a mirror file name", OsuGet.TitleFromFileName("2282701 Artist - Song [no video].osz", 2282701) == "Artist - Song");
+
+            // zip check
+            string z = Path.Combine(tmp, "z.bin");
+            byte[] map = MakeStoredZipBytes("a [Hard].osu", Encoding.UTF8.GetBytes("osu file format v14 and some padding"));
+            File.WriteAllBytes(z, map);
+            Check("a map zip passes", ZipCheck.Looks(z, OsuKind.Map));
+            File.WriteAllBytes(z, map.Take(map.Length - 10).ToArray());
+            Check("a cut-off zip fails", !ZipCheck.Looks(z, OsuKind.Map));
+            File.WriteAllText(z, "<!doctype html><html><body>Not found, try again later</body></html>");
+            Check("a web page fails", !ZipCheck.Looks(z, OsuKind.Map));
+            File.WriteAllBytes(z, MakeStoredZipBytes("cursor.png", new byte[64]));
+            Check("a skin zip is a skin, not a map", ZipCheck.Looks(z, OsuKind.Skin) && !ZipCheck.Looks(z, OsuKind.Map));
+            File.WriteAllBytes(z, MakeStoredZipBytes("../../skin.ini", new byte[64]));
+            Check("a zip that unpacks outside its folder fails", !ZipCheck.Looks(z, OsuKind.Skin));
+            File.WriteAllBytes(z, MakeStoredZipBytes("setup.exe", new byte[64]));
+            Check("a program zip isn't a skin", !ZipCheck.Looks(z, OsuKind.Skin));
+
+            // the fallback chain, with no network
+            string oldRoot = OsuGet.TempRoot;
+            OsuGet.TempRoot = Path.Combine(tmp, "osu-get");
+            try
+            {
+                var asked = new System.Collections.Generic.List<string>();
+                var mock = new MockHttpHandler(req =>
+                {
+                    string u = req.RequestUri.ToString();
+                    asked.Add(u);
+                    if (u.Contains("/api/v2/b/")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"beatmapset_id\":2282701}") };
+                    if (u.StartsWith("https://catboy.best/d/")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>slow down, this is not a beatmap</html>") };
+                    if (u.StartsWith("https://osu.direct/")) return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+                    var ok = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(map) };
+                    ok.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment") { FileName = "\"2282701 Artist - Song.osz\"" };
+                    return ok;
+                });
+                string got = null, title = null;
+                var r = Task.Run(() => OsuGet.RunAsync(OsuLink.Parse("https://osu.ppy.sh/b/4867578"), new OsuGetOptions(), null, t => title = t, CancellationToken.None, mock,
+                    (file, kind, opt) => { got = file; return new OsuGetResult { Note = "imported" }; })).GetAwaiter().GetResult();
+                Check("beatmap id is looked up, then mirrors are tried in order", asked.Count == 4 && asked[1] == "https://catboy.best/d/2282701n" && asked[2].StartsWith("https://osu.direct/") && asked[3].Contains("nerinyan"));
+                Check("the first real zip is imported under the mirror's name", r.Note == "imported" && Path.GetFileName(got) == "2282701 Artist - Song.osz" && title == "Artist - Song");
+                Check("the file stays for osu! to read", File.Exists(got));
+                OsuGet.CleanTemp();
+                Check("a fresh download isn't cleaned", File.Exists(got));
+                OsuGet.CleanTemp(DateTime.UtcNow.AddMinutes(20));
+                Check("old downloads are cleaned", !File.Exists(got));
+
+                var dead = new MockHttpHandler(req => new HttpResponseMessage(HttpStatusCode.NotFound));
+                string message = null;
+                try { Task.Run(() => OsuGet.RunAsync(OsuLink.Parse("https://osu.ppy.sh/s/1"), new OsuGetOptions(), null, null, CancellationToken.None, dead, (f, k, op) => null)).GetAwaiter().GetResult(); }
+                catch (Exception ex) { message = ex.Message; }
+                Check("every mirror failing says so and leaves nothing", message == "No mirror has this beatmap right now" && Directory.GetDirectories(OsuGet.TempRoot).Length == 0);
+
+                // stable closed: maps go to the configured Songs folder, skins are unpacked
+                string root = Path.Combine(tmp, "stable-closed");
+                Directory.CreateDirectory(root);
+                File.WriteAllText(Path.Combine(root, "osu!.me.cfg"), "# osu\r\nBeatmapDirectory = MyMaps\r\n");
+                Check("cfg BeatmapDirectory, relative", OsuInstalls.SongsDir(root, "me") == Path.Combine(root, "MyMaps"));
+                Check("cfg BeatmapDirectory, absolute", OsuInstalls.ParseBeatmapDirectory("BeatmapDirectory = D:\\Maps\r\n") == "D:\\Maps");
+                Check("Songs without a cfg", OsuInstalls.SongsDir(Path.Combine(tmp, "nothing"), "me").EndsWith("Songs"));
+                string osz = Path.Combine(tmp, "drop.osz");
+                File.WriteAllBytes(osz, map);
+                OsuGet.DropIntoStable(osz, OsuKind.Map, root);
+                Check("closed stable gets the .osz in its Songs folder", File.Exists(Path.Combine(root, "MyMaps", "drop.osz")) && !File.Exists(osz));
+                string osk = Path.Combine(tmp, "Neat.osk");
+                File.WriteAllBytes(osk, MakeStoredZipBytes("skin.ini", Encoding.UTF8.GetBytes("[General]\r\nName: Neat and padded out\r\n")));
+                OsuGet.DropIntoStable(osk, OsuKind.Skin, root);
+                Check("closed stable gets the skin unpacked", File.Exists(Path.Combine(root, "Skins", "Neat", "skin.ini")));
+            }
+            finally { OsuGet.TempRoot = oldRoot; }
+
+            // where it goes
+            Check("auto prefers a running lazer", OsuGet.ResolveTargets("auto", true, true, true, true) == OsuTargets.Lazer);
+            Check("auto follows a running stable", OsuGet.ResolveTargets("auto", true, false, true, true) == OsuTargets.Stable);
+            Check("auto with nothing running opens lazer", OsuGet.ResolveTargets("auto", false, false, true, true) == OsuTargets.Lazer);
+            Check("auto with only stable", OsuGet.ResolveTargets("auto", false, false, true, false) == OsuTargets.Stable);
+            Check("both means both that exist", OsuGet.ResolveTargets("both", false, false, true, true) == (OsuTargets.Lazer | OsuTargets.Stable) && OsuGet.ResolveTargets("both", false, false, false, true) == OsuTargets.Lazer);
+            Check("a missing target resolves to nothing", OsuGet.ResolveTargets("stable", false, true, false, true) == OsuTargets.None);
+
+            WaitingTests(tmp, map);
+
+            // queue and settings
+            var s = new Settings { Folder = Path.Combine(tmp, "dl"), Gif = true, OsuTarget = "both", OsuMapVideo = true, OsuView = "render", OsuLazerApp = @"D:\lazer", OsuLaunch = true };
+            string ini = Path.Combine(tmp, "osuget.ini");
+            s.Save(ini);
+            var back = Settings.Load(ini);
+            Check("osu! download settings round-trip", back.OsuTarget == "both" && back.OsuMapVideo && back.OsuView == "render" && back.OsuLaunch && back.OsuLazerApp == @"D:\lazer");
+            Check("map video is off and the target automatic by default", !new Settings().OsuMapVideo && !new Settings().OsuLaunch && new Settings().OsuTarget == "auto");
+            var d = new Downloader(s);
+            int started = 0;
+            CancellationToken token = default(CancellationToken);
+            d.RunOsu = (link, options, progress, t, ct) => { token = ct; Interlocked.Increment(ref started); return new TaskCompletionSource<OsuGetResult>().Task; };
+            var job = d.Add("https://osu.ppy.sh/beatmapsets/2282701", true);
+            Check("an osu! link doesn't wait for yt-dlp", job.IsOsu && job.State == JobState.Running && !job.Gif && !job.OpenWhenDone && !d.ToolsReady);
+            Check("the same map isn't added twice", d.Add("https://osu.ppy.sh/beatmapsets/2282701") == null);
+            var video = d.Add("https://a.com/video");
+            Check("videos still wait for setup", video.State == JobState.Queued);
+            for (int i = 0; i < 200 && Volatile.Read(ref started) == 0; i++) Thread.Sleep(5);
+            d.Cancel(job);
+            Check("cancel reaches the download", token.IsCancellationRequested);
+            var mega = d.AddOsu("https://mega.nz/file/abc");
+            Check("a Mega link becomes a browser row", mega.NeedsBrowser && mega.State == JobState.Failed);
+            d.Retry(mega);
+            Check("a browser row can't be retried", mega.State == JobState.Failed);
+        }
+
+        // lazer closed: nothing is started, the files wait. Fake games only.
+        static void WaitingTests(string tmp, byte[] map)
+        {
+            Check("a ready lazer is handed the file", OsuGet.PlanLazer(true, true, false, false) == LazerStep.Send);
+            Check("closed lazer waits unless launching is on", OsuGet.PlanLazer(false, false, false, false) == LazerStep.Hold && OsuGet.PlanLazer(false, false, false, true) == LazerStep.Launch);
+            Check("a loading lazer is never started twice", OsuGet.PlanLazer(true, false, false, true) == LazerStep.Hold && OsuGet.PlanLazer(false, false, true, true) == LazerStep.Hold);
+
+            string oldTemp = OsuGet.TempRoot, oldWait = OsuGet.WaitRoot;
+            var oldDetect = OsuGet.Detect; var oldLook = OsuGet.Look; var oldSend = OsuGet.Send;
+            OsuGet.TempRoot = Path.Combine(tmp, "w-get");
+            OsuGet.WaitRoot = Path.Combine(tmp, "w-wait");
+            try
+            {
+                var now = new OsuInstalls { LazerExe = @"C:\fake\lazer\osu!.exe" };
+                var sends = new System.Collections.Generic.List<string[]>();
+                OsuGet.Detect = (a, b) => now;
+                OsuGet.Look = () => now;
+                OsuGet.Send = (exe, files) => sends.Add(files.ToArray());
+                OsuGet.ForgetLaunchForTest();
+                Func<string, string> download = name =>
+                {
+                    string d = Path.Combine(OsuGet.TempRoot, Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(d);
+                    string f = Path.Combine(d, name);
+                    File.WriteAllBytes(f, map);
+                    File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-2));
+                    return f;
+                };
+
+                var one = OsuGet.Import(download("1 One - A.osz"), OsuKind.Map, new OsuGetOptions());
+                var two = OsuGet.Import(download("2 Two - B.osz"), OsuKind.Map, new OsuGetOptions());
+                Check("with lazer closed nothing is started", sends.Count == 0 && File.Exists(one.HeldPath) && File.Exists(two.HeldPath) && one.Note == "Waiting for you to open lazer");
+                OsuGet.CleanTemp(DateTime.UtcNow.AddDays(3));
+                Check("waiting files are never cleaned", OsuGet.Waiting().Count == 2);
+                Check("nothing is handed over while closed", OsuGet.DeliverWaiting().Count == 0 && sends.Count == 0);
+                now.LazerRunning = true;
+                Check("nothing is handed over while lazer loads", OsuGet.DeliverWaiting().Count == 0 && sends.Count == 0);
+
+                var d2 = new Downloader(new Settings { Folder = Path.Combine(tmp, "dl2") });
+                d2.RestoreWaiting();
+                Check("waiting files get their rows back", d2.Jobs.Count == 2 && d2.Jobs.All(j => j.Waiting && !j.Finished) && d2.Jobs.Any(j => j.Title == "One - A"));
+                d2.ClearFinished();
+                Check("Clear finished keeps waiting rows", d2.Jobs.Count == 2);
+
+                now.LazerReady = true;
+                var sent = OsuGet.DeliverWaiting();
+                Check("a ready lazer gets the whole batch in one go", sends.Count == 1 && sends[0].Length == 2 && sent.Count == 2 && OsuGet.Waiting().Count == 0);
+                OsuGet.CleanTemp();
+                Check("handed-over files stay for lazer to read", sends[0].All(File.Exists));
+                d2.Delivered(sent);
+                Check("rows say where they went", d2.Jobs.All(j => !j.Waiting && j.Note == "Sent to lazer"));
+
+                // removing a waiting row cancels its import
+                now.LazerRunning = now.LazerReady = false;
+                var three = OsuGet.Import(download("3 Three - C.osz"), OsuKind.Map, new OsuGetOptions());
+                var d3 = new Downloader(new Settings());
+                d3.RestoreWaiting();
+                d3.Remove(d3.Jobs[0]);
+                Check("removing a waiting row drops the file", !File.Exists(three.HeldPath) && OsuGet.Waiting().Count == 0);
+
+                // launching switched on: one start for a whole batch
+                sends.Clear();
+                OsuGet.ForgetLaunchForTest();
+                var launch = new OsuGetOptions { Launch = true };
+                var a1 = OsuGet.Import(download("4 D.osz"), OsuKind.Map, launch);
+                var a2 = OsuGet.Import(download("5 E.osz"), OsuKind.Map, launch);
+                Check("launch on starts lazer once and holds the rest", sends.Count == 1 && a1.HeldPath == null && a1.Note == "Opening lazer to import" && a2.HeldPath != null && a2.Note == "Waiting for lazer to finish loading");
+
+                // both games closed on Auto: whichever is opened takes it
+                OsuGet.ForgetLaunchForTest();
+                foreach (var f in OsuGet.Waiting()) OsuGet.Discard(f);
+                sends.Clear();
+                now.StableRoot = Path.Combine(tmp, "w-stable"); now.StableExe = Path.Combine(now.StableRoot, "osu!.exe");
+                var either = OsuGet.Import(download("6 F.osz"), OsuKind.Map, new OsuGetOptions());
+                now.StableRunning = now.StableReady = true;
+                var toStable = OsuGet.DeliverWaiting();
+                Check("opening stable instead sends it there", either.Note == "Waiting for you to open osu!" && toStable.Count == 1 && toStable[0].Note == "Sent to stable" && sends.Count == 1);
+            }
+            finally
+            {
+                OsuGet.TempRoot = oldTemp; OsuGet.WaitRoot = oldWait;
+                OsuGet.Detect = oldDetect; OsuGet.Look = oldLook; OsuGet.Send = oldSend;
+                OsuGet.ForgetLaunchForTest();
+            }
         }
 
         static void WriteOsuStr(BinaryWriter bw, string s)
@@ -861,6 +1085,7 @@ namespace Pour
             st.OsuMode = true;
             st.NavExpanded = false;
             st.OsuQuality = "compact";
+            st.OsuView = "render";
             app.RefreshAppearance();
             Check("osu! Mode switches active accent to pink", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb());
             Check("osu! Mode shows slim collapsed rail by default",
@@ -987,6 +1212,30 @@ namespace Pour
                 SourceHint = OsuSource.Lazer
             });
             SavePage(p, Path.Combine(dir, "osu-nonstandard.png"), NavPage.Osu);
+
+            // osu! Download view: empty, then with rows
+            st.OsuView = "download";
+            p.SetInstallsLineForTest("lazer running  ·  stable found");
+            SavePage(p, Path.Combine(dir, "osu-get-empty.png"), NavPage.Osu);
+            js.Add(new Job { Url = "https://osu.ppy.sh/beatmapsets/2282701", Osu = OsuLink.Parse("https://osu.ppy.sh/beatmapsets/2282701"), Title = "Take Us To Vegas - For The Love Of The Game (Nightcore & Cut Ver.)", State = JobState.Running, Progress = 0.44, Phase = "Downloading from Catboy" });
+            js.Add(new Job { Url = "https://osu.ppy.sh/b/129891", Osu = OsuLink.Parse("https://osu.ppy.sh/b/129891"), Title = "xi - FREEDOM DiVE", State = JobState.Done, Note = "Sent to lazer" });
+            js.Add(new Job { Url = "https://mega.nz/file/abc", Osu = OsuLink.Parse("https://mega.nz/file/abc", true), State = JobState.Failed, Error = "Mega links have to be downloaded in the browser" });
+            js.Add(new Job { Url = "https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view", Osu = OsuLink.Parse("https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view", true), State = JobState.Failed, Error = "That link didn't give a skin file" });
+            js.Add(new Job { Url = "https://osu.ppy.sh/s/1", Osu = OsuLink.Parse("https://osu.ppy.sh/s/1"), Title = "Kenji Ninuma - DISCO PRINCE", State = JobState.Done, HeldPath = "x", Note = "Waiting for you to open osu!" });
+            js.Reverse();
+            p.SetOsuLinkForTest("https://osu.ppy.sh/beatmapsets/2282701#osu/4867578");
+            SavePage(p, Path.Combine(dir, "osu-get-list.png"), NavPage.Osu);
+            p.SetUrl("https://osu.ppy.sh/b/75");
+            Check("a copied map link stays on the Download view", p.OsuLinkForTest == "https://osu.ppy.sh/b/75");
+            Check("Download view never runs the replay poll", !p.OsuPollActiveForTest);
+            p.ApplyTheme(ThemeMode.Light);
+            SavePage(p, Path.Combine(dir, "osu-get-light.png"), NavPage.Osu);
+            p.ApplyTheme(ThemeMode.Dark);
+            st.OsuMode = false;
+            app.RefreshAppearance();
+            Save(p, Path.Combine(dir, "main-osu-rows.png"), false);
+            js.Clear();
+            p.Relayout();
 
             st.OsuMode = false;
             app.RefreshAppearance();
