@@ -625,8 +625,38 @@ namespace Pour
                 }
             }
 
+            // putting Pour away in the middle of a conversion must not cancel it
+            st.OsuView = "convert";
+            p.SwitchPageForTest(NavPage.Osu);
+            Click("cvtab0");
+            p.CvSetTargetsForTest(library.First(e => e.Name == "Seoul v9"));
+            Click("cvgo");
+            var run = p.CvRunForTest;
             p.Hide();
-            Check("hiding Pour leaves nothing running on Convert", !p.OsuPollActiveForTest && !OsuSkinAudio.IsPlaying);
+            Check("hiding Pour doesn't cancel a conversion", run != null && !run.IsCancellationRequested && p.ConvertProgress >= 0);
+            var wait = DateTime.Now.AddSeconds(30);
+            while (p.ConvertProgress >= 0 && DateTime.Now < wait) { Application.DoEvents(); Thread.Sleep(10); }
+            Check("it finishes while hidden and says so", p.ConvertProgress < 0 && Directory.GetDirectories(skins, "Seoul v9 [*").Length == 1
+                && app.LastConvertNotice != null && app.LastConvertNotice.StartsWith("Skin converted: Seoul v9"));
+            p.Show();
+            p.ShowConvertResults();
+            Draw();
+            Check("the result is waiting when Pour opens again", !p.HitForTest("cvuse").IsEmpty);
+            Click("cvback");
+
+            // exiting is different: that stops it and leaves no half made skin
+            p.CvSetTargetsForTest(library.First(e => e.Name == "Rafis HDDT"));
+            Click("cvgo");
+            run = p.CvRunForTest;
+            app.LastConvertNotice = null;
+            p.StopConvert();
+            bool stopped = run != null && run.IsCancellationRequested;
+            wait = DateTime.Now.AddSeconds(30);
+            while (p.ConvertProgress >= 0 && DateTime.Now < wait) { Application.DoEvents(); Thread.Sleep(10); }
+            Check("exiting cancels a conversion cleanly", stopped && p.ConvertProgress < 0 && !Directory.GetDirectories(skins).Any(d => Path.GetFileName(d).StartsWith(".pour")));
+
+            p.Hide();
+            Check("hiding Pour leaves nothing polling or playing", !p.OsuPollActiveForTest && !OsuSkinAudio.IsPlaying);
             p.Dispose();
             Theme.SetMode(ThemeMode.Dark);
             Theme.SetAccent(Theme.DefaultAccent);

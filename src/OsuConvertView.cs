@@ -36,6 +36,7 @@ namespace Pour
         bool cvBusy, cvPresetBusy, cvRestoring, cvScanning;
         int cvScanId;
         CancellationTokenSource cvCts, cvPresetCts;
+        Task cvWork;                // the running conversion, so exiting can wait for it to tidy up
         string cvStatus = "";
         double cvProgress;
         List<ConvertResult> cvResults;
@@ -78,7 +79,7 @@ namespace Pour
                     foreach (var part in cvSlots.Where(kv => !CvExists(kv.Value.Path)).Select(kv => kv.Key).ToList()) cvSlots.Remove(part);
                 }
                 if (cvPresetSource != null && !CvExists(cvPresetSource.Path)) cvPresetSource = null;
-                ScanSkins();
+                if (!cvBusy) ScanSkins();     // never read skins while one is being swapped; the run rescans when done
                 CvSyncInputs();
                 Invalidate();
             }
@@ -132,20 +133,55 @@ namespace Pour
             CvClosePopup();
         }
 
-        // the window is closing or Pour is exiting: nothing keeps working
-        public void StopConvert()
+        // the window was put away: sounds, popups and the skin scan stop. Work that was asked for
+        // (a conversion, saving or exporting a preset) keeps going, like downloads and renders do
+        void CvHidden()
         {
             try
             {
                 cvScanId++;
                 cvScanning = false;
-                cvCts?.Cancel();
-                cvPresetCts?.Cancel();
-                OsuSkinAudio.Stop();
-                cvPlaying = null;
-                CvClosePopup();
+                CvLeft();
             }
             catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        // Pour is exiting: everything stops, and a conversion gets a moment to clean up after itself
+        public void StopConvert()
+        {
+            try
+            {
+                CvHidden();
+                cvCts?.Cancel();
+                cvPresetCts?.Cancel();
+                try { cvWork?.Wait(5000); } catch (AggregateException) { }    // canceled or failed: already reported
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        // for the tray ring: 0 to 1 while converting, otherwise -1
+        internal double ConvertProgress => cvBusy ? Math.Max(0, Math.Min(1, cvProgress)) : -1;
+
+        // a click on the "converted" notification
+        internal void ShowConvertResults()
+        {
+            cvTab = CvTab.Mix;
+            cvScrollPx = cvScrollGoal = 0;
+            ShowOsuView("convert");
+        }
+
+        // a run that ended while Pour was put away says so
+        void CvTellHidden()
+        {
+            if (Visible) return;
+            var done = cvResults?.Where(x => x.Ok).ToList() ?? new List<ConvertResult>();
+            var failed = cvResults?.Where(x => !x.Ok).ToList() ?? new List<ConvertResult>();
+            if (done.Count == 0)
+                app.NotifyConvertDone(false, "Couldn't convert", failed.FirstOrDefault()?.Error ?? cvMessage);
+            else
+                app.NotifyConvertDone(failed.Count == 0,
+                    failed.Count > 0 ? done.Count + " converted, " + failed.Count + " failed" : done.Count == 1 ? "Skin converted" : done.Count + " skins converted",
+                    done.Count == 1 ? done[0].Name : string.Join(", ", done.Select(x => x.Name)));
         }
 
         void CvDisposeThumbs()
@@ -799,7 +835,9 @@ namespace Pour
             Invalidate();
             try
             {
-                var results = await Task.Run(() => OsuSkinConverter.Run(r, (msg, p) => CvPost(() => { if (cvBusy) { cvStatus = msg; cvProgress = p; Invalidate(); } }), cts.Token));
+                var work = Task.Run(() => OsuSkinConverter.Run(r, (msg, p) => CvPost(() => { if (cvBusy) { cvStatus = msg; cvProgress = p; Invalidate(); } }), cts.Token));
+                cvWork = work;
+                var results = await work;
                 cvResults = results;
                 CvAfterConvert(results);
             }
@@ -807,7 +845,9 @@ namespace Pour
             catch (Exception ex) { Log.Crash(ex); cvMessage = ex.Message; cvMessageError = true; }
             finally
             {
+                bool canceled = cts.IsCancellationRequested;
                 cvBusy = false;
+                cvWork = null;
                 cts.Dispose();
                 if (cvCts == cts) cvCts = null;
                 try
@@ -818,6 +858,7 @@ namespace Pour
                         if (Visible && OsuConvertView) ScanSkins();
                         CvSyncInputs();
                         Invalidate();
+                        if (!canceled) CvTellHidden();
                     }
                 }
                 catch (Exception ex) { Log.Crash(ex); }
@@ -1263,6 +1304,7 @@ namespace Pour
         internal void CvOpenGroupForTest(int i, bool open) { cvOpen[i] = open; Invalidate(); }
         internal void CvScrollForTest(int px) { cvScrollPx = cvScrollGoal = px; Invalidate(); }
         internal TweakSet CvTweaksForTest => cvTweaks;
+        internal CancellationTokenSource CvRunForTest => cvCts;
         internal ConvertRequest CvRequestForTest => CvRequest();
         internal void CvSetResultsForTest(List<ConvertResult> results) { cvResults = results; CvSyncInputs(); Invalidate(); }
         internal void CvSetBusyForTest(bool busy, string status = "", double progress = 0)

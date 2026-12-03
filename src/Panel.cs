@@ -865,7 +865,7 @@ namespace Pour
                 windowDragging = windowMoved = false;
                 if (activePage == NavPage.Settings) { activePage = NavPage.Downloads; SyncInputs(); }
                 if (activeTip != null) { activeTip = null; try { tip.SetToolTip(this, ""); } catch { } }
-                StopConvert();      // nothing keeps working behind a closed window
+                CvHidden();         // sounds and the skin scan stop; a running conversion carries on
             }
             else if (activePage == NavPage.Osu && app.S.OsuMode)
             {

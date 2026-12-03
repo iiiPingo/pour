@@ -113,6 +113,7 @@ namespace Pour
         DateTime ignoreClipUntil = DateTime.MinValue;
         DateTime flashUntil = DateTime.MinValue;
         bool flashError;
+        internal string LastConvertNotice;      // what the last hidden conversion reported
         string lastIconKey;
 
         // test harness only: the panel with no tray, hotkey, clipboard or setup
@@ -220,8 +221,10 @@ namespace Pour
             var running = Dl.Jobs.Where(j => j.State == JobState.Running).ToList();
             bool flashing = DateTime.Now < flashUntil;
             bool osuBusy = OsuEngine.IsBusy;
+            double converting = Panel?.ConvertProgress ?? -1;
             double prog = running.Count > 0 ? running.Average(j => j.Phase == "Finishing" ? 1 : Math.Max(0, j.Progress))
                 : osuBusy ? (OsuProgress >= 0 ? OsuProgress : 0.05)
+                : converting >= 0 ? Math.Max(0.05, converting)
                 : (Dl.Jobs.Any(j => j.State == JobState.Queued) ? 0 : -1);
             string key = Theme.Accent.ToArgb() + ":" + (flashing ? (flashError ? "err" : "done") : prog < 0 ? "idle" : ((int)(prog * 40)).ToString());
             if (forceIcon || key != lastIconKey)
@@ -235,6 +238,7 @@ namespace Pour
             string tip = running.Count + queued > 0
                 ? "Pour · " + running.Count + " pouring" + (prog >= 0 ? " · " + (int)(prog * 100) + "%" : "") + (queued > 0 ? " · " + queued + " waiting" : "")
                 : osuBusy ? "Pour · rendering replay" + (OsuProgress >= 0 ? " · " + (int)(OsuProgress * 100) + "%" : "")
+                : converting >= 0 ? "Pour · converting skins · " + (int)(converting * 100) + "%"
                 : "Pour";
             if (tip.Length > 63) tip = tip.Substring(0, 63);
             if (tray.Text != tip) tray.Text = tip;
@@ -276,6 +280,16 @@ namespace Pour
             if (Panel.Visible || (ok && suppressBalloon)) return;
             if (ok) Balloon("Rendered replay", title, ToolTipIcon.None, () => ShowFileInFolder(pathOrError, OsuPaths.OsuOutputDir(S.Folder)));
             else Balloon("Couldn't render replay", pathOrError ?? title, ToolTipIcon.Warning, ShowPanel);
+        }
+
+        public void NotifyConvertDone(bool ok, string title, string text)
+        {
+            LastConvertNotice = title + ": " + text;
+            if (tray == null) return;
+            flashUntil = DateTime.Now.AddSeconds(4);
+            flashError = !ok;
+            UpdateTray(true);
+            Balloon(title, text, ok ? ToolTipIcon.None : ToolTipIcon.Warning, () => { ShowPanel(); Panel.ShowConvertResults(); });
         }
 
         void Balloon(string title, string text, ToolTipIcon icon, Action click)
