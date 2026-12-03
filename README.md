@@ -9,6 +9,7 @@
 - Queue with 1 to 4 downloads at once. Playlists get their own folder.
 - Sets up yt-dlp and ffmpeg on first run and keeps yt-dlp updated.
 - Paste an osu! map or skin link to import it into lazer or stable. Optional osu! Mode renders your latest replay to MP4.
+- osu! Mode also mixes skins: swap hitsounds, cursor or interface between them, save presets and apply tweaks.
 - Dark, OLED and Light themes.
 
 ## Install

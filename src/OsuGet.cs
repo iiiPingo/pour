@@ -140,7 +140,7 @@ namespace Pour
         }
 
         // a name that would unpack outside the target folder
-        static bool Unsafe(string n) => n.StartsWith("/") || n.Contains(":") || n.Split('/').Any(p => p == "..");
+        public static bool Unsafe(string n) => n.StartsWith("/") || n.Contains(":") || n.Split('/').Any(p => p == "..");
 
         // file names from the zip's central directory; null when it isn't a whole zip
         public static List<string> Names(string path)

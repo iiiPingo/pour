@@ -361,6 +361,10 @@ namespace Pour
         public static string StableReplaysDir(string stableRoot) => string.IsNullOrWhiteSpace(stableRoot) ? null : Path.Combine(stableRoot, "Replays");
         public static string StableSongsDir(string stableRoot) => string.IsNullOrWhiteSpace(stableRoot) ? null : Path.Combine(stableRoot, "Songs");
         public static string StableSkinsDir(string stableRoot) => string.IsNullOrWhiteSpace(stableRoot) ? null : Path.Combine(stableRoot, "Skins");
+        // where Convert saves .osk files; set by the panel, null until then
+        public static string MadeSkinsDir;
+        public static string SkinsMadeDir(string baseFolder) => Path.Combine(OsuOutputDir(baseFolder), "skins");
+
         public static string LazerExportsDir(string lazerRoot) => string.IsNullOrWhiteSpace(lazerRoot) ? null : Path.Combine(lazerRoot, "exports");
         public static string OsuOutputDir(string baseFolder) =>
             Path.Combine(string.IsNullOrWhiteSpace(baseFolder)
@@ -640,6 +644,7 @@ namespace Pour
             ScanDir(StableSkinsDir(stableRoot));
             if (!string.IsNullOrWhiteSpace(cachedSkinsDir)) ScanDir(cachedSkinsDir);
             foreach (var lDir in EnumerateLazerExportDirs(lazerRoot)) ScanOskFiles(lDir);
+            ScanOskFiles(MadeSkinsDir);
 
             var skins = new List<string> { "Default" };
             skins.AddRange(found.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
@@ -692,6 +697,7 @@ namespace Pour
             string stableSkins = StableSkinsDir(stableRoot);
             if (!string.IsNullOrWhiteSpace(stableSkins)) dirs.Add(stableSkins);
             dirs.AddRange(EnumerateLazerExportDirs(lazerRoot));
+            if (!string.IsNullOrWhiteSpace(MadeSkinsDir)) dirs.Add(MadeSkinsDir);
 
             foreach (var dir in dirs)
             {
@@ -906,26 +912,10 @@ namespace Pour
             }
 
             Directory.CreateDirectory(cachedSkinsDir);
-            string tempZip = Path.Combine(cachedSkinsDir, "_skin_" + Guid.NewGuid().ToString("N") + ".zip");
             string stageDir = Path.Combine(cachedSkinsDir, "_unpack_" + Guid.NewGuid().ToString("N"));
             try
             {
-                File.Copy(oskPath, tempZip, true);
-                Directory.CreateDirectory(stageDir);
-
-                string tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
-                if (File.Exists(tar)) RunSimpleProc(tar, "-xf \"" + tempZip + "\" -C \"" + stageDir + "\"", cachedSkinsDir, 120000);
-
-                if (!IsValidSkinDir(stageDir))
-                {
-                    string ps = "Expand-Archive -LiteralPath '" + tempZip.Replace("'", "''") + "' -DestinationPath '" + stageDir.Replace("'", "''") + "' -Force";
-                    RunSimpleProc("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + ps + "\"", cachedSkinsDir, 120000);
-                }
-
-                if (!IsValidSkinDir(stageDir))
-                    throw new Exception("Archive does not look like an osu! skin.");
-
-                FlattenSkinDirectoryIfNested(stageDir);
+                OsuSkinArchive.Extract(oskPath, stageDir);
 
                 if (Directory.Exists(destDir)) try { Directory.Delete(destDir, true); } catch { }
                 try
@@ -941,7 +931,6 @@ namespace Pour
             }
             finally
             {
-                try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
                 try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
             }
         }
@@ -1012,12 +1001,6 @@ namespace Pour
                 && IsValidSkinDir(Path.Combine(cachedSkinsDir, skinName)))
                 return cachedSkinsDir;
             return ResolveSkinsDir(stableOverride);
-        }
-
-        static void RunSimpleProc(string exe, string args, string workDir, int timeoutMs)
-        {
-            using (var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workDir }))
-                if (!p.WaitForExit(timeoutMs)) try { p.Kill(); } catch { }
         }
     }
 
@@ -1265,6 +1248,7 @@ namespace Pour
 
             var skin = MiniJson.EnsureObj(root, "Skin");
             skin["CurrentSkin"] = string.IsNullOrWhiteSpace(opt.Skin) || opt.Skin.Equals("Default", StringComparison.OrdinalIgnoreCase) ? "default" : opt.Skin;
+            ApplySkinColours(root, skin);
 
             double dimVal = Math.Max(0, Math.Min(100, opt.Dim)) / 100.0;
             var playfield = MiniJson.EnsureObj(root, "Playfield");
@@ -1281,6 +1265,8 @@ namespace Pour
             pp["Show"] = opt.PpCounter;
             var err = MiniJson.EnsureObj(gameplay, "HitErrorMeter");
             err["Show"] = opt.HitError;
+            // danser frames the play area and darkens inside the frame; osu! shows neither
+            MiniJson.EnsureObj(gameplay, "Boundaries")["Enabled"] = false;
 
             var rec = MiniJson.EnsureObj(root, "Recording");
             int w = opt.Quality == OsuQuality.P1080_60 ? 1920 : 1280;
@@ -1336,6 +1322,27 @@ namespace Pour
             }
 
             return MiniJson.Write(root);
+        }
+
+        // danser-go's own defaults paint rainbow colours over circles, sliders and the cursor.
+        // The video should look like the skin in osu!, so take every colour from its skin.ini (key names: danser-go 0.12).
+        static void ApplySkinColours(Dictionary<string, object> root, Dictionary<string, object> skin)
+        {
+            skin["UseColorsFromSkin"] = true;
+            skin["UseBeatmapColors"] = false;
+            MiniJson.EnsureObj(skin, "Cursor")["UseSkinCursor"] = true;
+
+            var objects = MiniJson.EnsureObj(MiniJson.EnsureObj(root, "Objects"), "Colors");
+            objects["UseSkinComboColors"] = true;
+            objects["UseComboColors"] = false;
+            objects["UseBeatmapComboColors"] = false;
+            MiniJson.EnsureObj(objects, "Color")["EnableRainbow"] = false;
+
+            var sliders = MiniJson.EnsureObj(objects, "Sliders");
+            MiniJson.EnsureObj(MiniJson.EnsureObj(sliders, "Border"), "Color")["EnableRainbow"] = false;
+            MiniJson.EnsureObj(MiniJson.EnsureObj(sliders, "Body"), "Color")["EnableRainbow"] = false;
+
+            MiniJson.EnsureObj(MiniJson.EnsureObj(root, "Cursor"), "Colors")["EnableRainbow"] = false;
         }
 
         public static string BuildFaststartRemuxArgs(string inputPath, string outputPath) =>

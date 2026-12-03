@@ -14,7 +14,7 @@ using System.Windows.Forms;
 namespace Pour
 {
     // Run: PourTests.exe <output folder>. Writes results.txt and panel pictures. Never reads or saves the real settings.
-    static class Tests
+    static partial class Tests
     {
         static int fails; static StringWriter o = new StringWriter();
         static void Check(string name, bool ok) { o.WriteLine((ok ? "ok    " : "FAIL  ") + name); if (!ok) fails++; }
@@ -24,7 +24,8 @@ namespace Pour
         {
             string dir = args.Length > 0 ? args[0] : ".";
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
-            try { Logic(); Pictures(dir); PinTests(dir); }
+            CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
+            try { Logic(); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
@@ -104,6 +105,40 @@ namespace Pour
                 OsuGetTests(tmp);
             }
             finally { Directory.Delete(tmp, true); }
+        }
+
+        // renders must use the skin's colours: danser-go's defaults are rainbow circles, sliders and cursor
+        static void SkinColourTests()
+        {
+            Dictionary<string, object> Obj(Dictionary<string, object> from, params string[] path)
+            {
+                foreach (var k in path) from = (Dictionary<string, object>)from[k];
+                return from;
+            }
+            string rainbowBase = "{\"Skin\":{\"UseColorsFromSkin\":false,\"UseBeatmapColors\":true,\"Cursor\":{\"UseSkinCursor\":false,\"Scale\":1.5}},"
+                + "\"Cursor\":{\"Colors\":{\"EnableRainbow\":true,\"RainbowSpeed\":8}},"
+                + "\"Objects\":{\"Colors\":{\"UseSkinComboColors\":false,\"UseBeatmapComboColors\":true,\"UseComboColors\":true,\"Color\":{\"EnableRainbow\":true},"
+                + "\"Sliders\":{\"Border\":{\"Color\":{\"EnableRainbow\":true}},\"Body\":{\"Color\":{\"EnableRainbow\":true},\"InnerAlpha\":0.8}}}}}";
+
+            foreach (var baseJson in new[] { null, rainbowBase })
+                foreach (var skinName in new[] { "Default", "WhiteCat" })
+                {
+                    var json = MiniJson.ParseObject(DanserConfig.BuildSettingsJson(new OsuRenderOptions { Skin = skinName }, false, baseJson));
+                    string what = " (" + skinName + (baseJson == null ? ", new profile)" : ", over a rainbow profile)");
+                    var sk = Obj(json, "Skin");
+                    var oc = Obj(json, "Objects", "Colors");
+                    Check("render uses the skin's colours and cursor" + what,
+                        Equals(sk["UseColorsFromSkin"], true) && Equals(sk["UseBeatmapColors"], false) && Equals(Obj(sk, "Cursor")["UseSkinCursor"], true)
+                        && Equals(oc["UseSkinComboColors"], true) && Equals(oc["UseComboColors"], false) && Equals(oc["UseBeatmapComboColors"], false));
+                    Check("render has no rainbow on objects, sliders or cursor" + what,
+                        Equals(Obj(oc, "Color")["EnableRainbow"], false)
+                        && Equals(Obj(oc, "Sliders", "Border", "Color")["EnableRainbow"], false)
+                        && Equals(Obj(oc, "Sliders", "Body", "Color")["EnableRainbow"], false)
+                        && Equals(Obj(json, "Cursor", "Colors")["EnableRainbow"], false));
+                    Check("render draws no frame around the play area" + what, Equals(Obj(json, "Gameplay", "Boundaries")["Enabled"], false));
+                }
+            string kept = DanserConfig.BuildSettingsJson(new OsuRenderOptions(), false, rainbowBase);
+            Check("other danser settings are kept", kept.Contains("InnerAlpha") && kept.Contains("RainbowSpeed") && kept.Contains("1.5"));
         }
 
         static void OsuGetTests(string tmp)
@@ -1043,6 +1078,7 @@ namespace Pour
 
                 Theme.SetMode(ThemeMode.Dark);
                 Theme.SetAccent(Theme.DefaultAccent);
+                Directory.CreateDirectory(Path.Combine(tmp, "stable", "Skins"));
                 var st = new Settings { SaveTo = ini, OsuStableDir = Path.Combine(tmp, "stable"), OsuLazerDir = Path.Combine(tmp, "lazer") };
                 var app = new App(st, null);
                 var p = app.Panel;
@@ -1114,7 +1150,7 @@ namespace Pour
                 foreach (bool wide in new[] { false, true })
                 {
                     st.NavExpanded = wide;
-                    foreach (var page in new[] { "Downloads", "Download", "Render", "Settings" })
+                    foreach (var page in new[] { "Downloads", "Download", "Render", "Convert", "Settings" })
                     {
                         if (page == "Downloads") p.SwitchPageForTest(NavPage.Downloads);
                         else if (page == "Settings") p.SwitchPageForTest(NavPage.Settings);

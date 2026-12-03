@@ -181,7 +181,7 @@ namespace Pour
         async Task SetupAsync()
         {
             StatusIsError = false;
-            _ = Task.Run(() => OsuGet.CleanTemp());
+            _ = Task.Run(() => { OsuGet.CleanTemp(); OsuSkinArchive.CleanTemp(); });
             try
             {
                 if (!Tools.Ready || !File.Exists(Tools.YtDlp)) SetStatus("Setting up…");
@@ -510,6 +510,7 @@ namespace Pour
         void Exit()
         {
             Dl.KillAll();
+            Panel?.StopConvert();
             OsuEngine.KillSyncAndCleanup();
             if (tray != null) tray.Visible = false;
             msg?.Dispose();
