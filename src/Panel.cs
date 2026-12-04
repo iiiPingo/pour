@@ -71,9 +71,9 @@ namespace Pour
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
-            fBody = Theme.Ui(9.5f);
-            fIcon = new Font(Theme.IconFont, 9f);
-            fBadge = Theme.Ui(7.75f);
+            fBody = Theme.Ui(Weight.Medium, 9.5f, scale);
+            fIcon = Theme.Icon(9f, scale);
+            fBadge = Theme.Ui(Weight.Medium, 7.75f, scale);
 
             var wa = Screen.FromPoint(screenPos).WorkingArea;
             int maxVisByScreen = Math.Max(3, (wa.Height - S(24) - Pad * 2) / Math.Max(1, RowH));
@@ -173,8 +173,7 @@ namespace Pour
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            Theme.Crisp(g);
             g.Clear(Theme.MenuBack);
             Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Theme.Border, S(8), Math.Max(1, s));
 
@@ -213,9 +212,8 @@ namespace Pour
                     rightUsed = bw + S(12);
                 }
 
-                TextRenderer.DrawText(g, item.Text, fBody, new Rectangle(r.X + S(26), r.Y, Math.Max(1, r.Width - S(32) - rightUsed), r.Height),
-                    sel ? Theme.Text : Theme.Sub,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                MixedText.Draw(g, item.Text, Weight.Medium, 9.5f, s, new Rectangle(r.X + S(26), r.Y, Math.Max(1, r.Width - S(32) - rightUsed), r.Height),
+                    sel ? Theme.Text : Theme.Sub);
             }
             g.Restore(st);
             if (MaxScrollPx > 0)
@@ -229,7 +227,7 @@ namespace Pour
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { scrollAnim.Dispose(); fBody.Dispose(); fIcon.Dispose(); fBadge.Dispose(); }
+            if (disposing) { scrollAnim.Dispose(); }
             base.Dispose(disposing);
         }
     }
@@ -245,7 +243,7 @@ namespace Pour
 
         readonly App app;
         readonly float s;
-        readonly TextBox url, osuUrl, clipFrom, clipTo;
+        readonly CrispTextBox url, osuUrl, clipFrom, clipTo;
         string osuInstallsLine = "";
         bool clipError;
         readonly Font fTitle, fBody, fBold, fSmall, fLabel, fIcon, fIconSmall, fNav, fLogo;
@@ -279,6 +277,16 @@ namespace Pour
         // window drag state
         bool windowDragging, windowMoved;
         Point dragStartScreen, dragStartWin;
+
+        // completed download row drag-and-drop & copy feedback state
+        Job rowDragJob;
+        Point rowDragStart;
+        bool rowDragActive;
+        int rowCopiedId;
+        DateTime rowCopiedUntil = DateTime.MinValue;
+        int rowNoticeId;
+        string rowNoticeText;
+        DateTime rowNoticeUntil = DateTime.MinValue;
 
         // osu! Mode runtime UI state (no FileSystemWatcher, on-demand scan only)
         OsuReplay loadedReplay;
@@ -361,15 +369,15 @@ namespace Pour
 
             using (var g = CreateGraphics()) s = g.DpiX / 96f;
 
-            fTitle = Theme.UiBold(13f);
-            fBody = Theme.Ui(10f);
-            fBold = Theme.UiBold(10f);
-            fSmall = Theme.Ui(8.75f);
-            fLabel = Theme.UiBold(8.25f);
-            fNav = Theme.Ui(10f);
-            fLogo = Theme.UiBold(12f);
-            fIcon = new Font(Theme.IconFont, 11f);
-            fIconSmall = new Font(Theme.IconFont, 9.5f);
+            fTitle = Theme.Ui(Weight.Bold, 13f, s);
+            fBody = Theme.Ui(Weight.Medium, 10f, s);
+            fBold = Theme.Ui(Weight.Bold, 10f, s);
+            fSmall = Theme.Ui(Weight.Medium, 8.75f, s);
+            fLabel = Theme.Ui(Weight.Bold, 8.25f, s);
+            fNav = Theme.Ui(Weight.Medium, 10f, s);
+            fLogo = Theme.Ui(Weight.Bold, 12f, s);
+            fIcon = Theme.Icon(11f, s);
+            fIconSmall = Theme.Icon(9.5f, s);
 
             // ShowAlways: a pinned Pour that is not the active window still names its buttons
             tip = new ToolTip { OwnerDraw = true, ShowAlways = true, InitialDelay = 420, ReshowDelay = 120, AutoPopDelay = 5000 };
@@ -389,7 +397,7 @@ namespace Pour
                 try
                 {
                     var g = e.Graphics;
-                    g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                    Theme.Crisp(g);
                     using (var b = new SolidBrush(Theme.MenuBack)) g.FillRectangle(b, e.Bounds);
                     using (var p = new Pen(Theme.Border, 1)) g.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
                     TextRenderer.DrawText(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, C);
@@ -397,7 +405,7 @@ namespace Pour
                 catch { }
             };
 
-            url = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody };
+            url = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody };
             url.KeyDown += (o, e) =>
             {
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Submit(e.Control); }
@@ -409,7 +417,7 @@ namespace Pour
             url.HandleCreated += (o, e) => Native.SendMessage(url.Handle, 0x1501, (IntPtr)1, "Paste a link, or a few");
             Controls.Add(url);
 
-            osuUrl = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody, Visible = false };
+            osuUrl = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody, Visible = false };
             osuUrl.KeyDown += (o, e) =>
             {
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SubmitOsu(); }
@@ -431,6 +439,7 @@ namespace Pour
             {
                 try
                 {
+                    if (rowDragActive) { e.Effect = DragDropEffects.None; return; }
                     if (OsuConvertView && e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         e.Effect = CvDroppable(e.Data.GetData(DataFormats.FileDrop) as string[]).Count > 0 ? DragDropEffects.Copy : DragDropEffects.None;
@@ -453,6 +462,7 @@ namespace Pour
             {
                 try
                 {
+                    if (rowDragActive) return;
                     if (OsuConvertView && e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         CvDrop(e.Data.GetData(DataFormats.FileDrop) as string[]);
@@ -500,6 +510,13 @@ namespace Pour
                         Invalidate();
                     else if (activePage == NavPage.Osu && osuCopiedUntil > DateTime.MinValue && DateTime.Now >= osuCopiedUntil)
                     { osuCopiedUntil = DateTime.MinValue; Invalidate(); }
+
+                    bool rowRepaint = false;
+                    if (rowCopiedUntil > DateTime.MinValue && DateTime.Now >= rowCopiedUntil)
+                    { rowCopiedUntil = DateTime.MinValue; rowCopiedId = 0; rowRepaint = true; }
+                    if (rowNoticeUntil > DateTime.MinValue && DateTime.Now >= rowNoticeUntil)
+                    { rowNoticeUntil = DateTime.MinValue; rowNoticeId = 0; rowNoticeText = null; rowRepaint = true; }
+                    if (rowRepaint) Invalidate();
                 }
                 catch (Exception ex) { Log.Crash(ex); }
             };
@@ -509,9 +526,9 @@ namespace Pour
             Relayout();
         }
 
-        TextBox ClipBox(string value, Action<string> store)
+        CrispTextBox ClipBox(string value, Action<string> store)
         {
-            var b = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Text, Font = fBody, Text = value, MaxLength = 8, Visible = false, TextAlign = HorizontalAlignment.Center };
+            var b = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Text, Font = fBody, Text = value, MaxLength = 8, Visible = false, TextAlign = HorizontalAlignment.Center };
             b.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Submit(e.Control); } };
             b.TextChanged += (o, e) =>
             {
@@ -863,6 +880,7 @@ namespace Pour
             if (!Visible)
             {
                 windowDragging = windowMoved = false;
+                rowDragJob = null;
                 if (activePage == NavPage.Settings) { activePage = NavPage.Downloads; SyncInputs(); }
                 if (activeTip != null) { activeTip = null; try { tip.SetToolTip(this, ""); } catch { } }
                 CvHidden();         // sounds and the skin scan stop; a running conversion carries on
@@ -887,7 +905,7 @@ namespace Pour
         {
             base.OnDeactivate(e);
             // Pinned stays. So does the osu! tab, so Explorer drag-and-drop and render monitoring work cleanly
-            if (!app.S.KeepOnTop && !SuppressHide && !windowDragging && activePage != NavPage.Osu && !OsuEngine.IsBusy)
+            if (!app.S.KeepOnTop && !SuppressHide && !windowDragging && !rowDragActive && activePage != NavPage.Osu && !OsuEngine.IsBusy)
                 Dismiss();
         }
 
@@ -1587,16 +1605,6 @@ namespace Pour
         const TextFormatFlags C = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
         const TextFormatFlags Measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-        static TextFormatFlags Direction(string t)
-        {
-            foreach (char c in t)
-            {
-                if ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF)) return TextFormatFlags.RightToLeft;
-                if (char.IsLetter(c)) return 0;
-            }
-            return 0;
-        }
-
         void IconButton(Graphics g, string glyph, Rectangle r, string key, Action click, Font f = null, Color? color = null, string tipText = null)
         {
             if (click != null && hover == key) Theme.Fill(g, r, Theme.CardHover, S(7));
@@ -1674,9 +1682,8 @@ namespace Pour
             try
             {
                 var g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                Theme.Crisp(g);
                 g.Clear(Theme.Bg);
                 hits.Clear();
 
@@ -1923,7 +1930,9 @@ namespace Pour
                 int running = jobs.Count(j => j.State == JobState.Running), queued = jobs.Count(j => j.State == JobState.Queued);
                 status = running + queued > 0 ? running + " pouring" + (queued > 0 ? " · " + queued + " waiting" : "") : "Saving to " + ShortFolder(st.Folder);
             }
-            TextRenderer.DrawText(g, status, fSmall, fr, hover == "status" && app.StatusIsError ? Theme.Text : sc, LPath);
+            var footColor = hover == "status" && app.StatusIsError ? Theme.Text : sc;
+            if (Bidi.HasRtl(status)) MixedText.Draw(g, status, Weight.Medium, 8.75f, s, fr, footColor);
+            else TextRenderer.DrawText(g, status, fSmall, fr, footColor, LPath);
             if (app.StatusIsError) AddHit(fr, "status", app.RetrySetup);
         }
 
@@ -2081,7 +2090,7 @@ namespace Pour
                 Theme.Fill(g, tagR, Theme.Field, S(6));
                 TextRenderer.DrawText(g, srcTag, fSmall, tagR, Theme.Sub, C);
 
-                TextRenderer.DrawText(g, loadedReplay.DisplayMap, fBold, new Rectangle(card.X + S(14), card.Y + S(9), card.Width - S(34) - tagW, S(24)), Theme.Text, L);
+                MixedText.Draw(g, loadedReplay.DisplayMap, Weight.Bold, 10f, s, new Rectangle(card.X + S(14), card.Y + S(9), card.Width - S(34) - tagW, S(24)), Theme.Text);
 
                 if (!loadedReplay.IsStandard)
                 {
@@ -2104,7 +2113,7 @@ namespace Pour
                         loadedReplay.Accuracy,
                         loadedReplay.MaxCombo,
                         loadedReplay.CountMiss);
-                    TextRenderer.DrawText(g, stats, fBody, new Rectangle(modR.Right + S(8), card.Y + S(37), card.Right - S(14) - modR.Right - S(8), S(24)), Theme.Text, L);
+                    MixedText.Draw(g, stats, Weight.Medium, 10f, s, new Rectangle(modR.Right + S(8), card.Y + S(37), card.Right - S(14) - modR.Right - S(8), S(24)), Theme.Text);
 
                     string counts = loadedReplay.Count300 + " / " + loadedReplay.Count100 + " / " + loadedReplay.Count50 + " / " + loadedReplay.CountMiss;
                     if (loadedReplay.TimestampUtc > DateTime.MinValue)
@@ -2170,7 +2179,7 @@ namespace Pour
                     ? (osuCopiedWhat == "video" ? "Copied video to clipboard" : "Link copied · " + (osuUploadedUrl ?? ""))
                     : (!string.IsNullOrEmpty(osuUploadedUrl) ? "Link copied · " + osuUploadedUrl : "Saved " + Path.GetFileName(osuOutputPath));
 
-                TextRenderer.DrawText(g, topStatus, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(6), progCard.Width - S(28), S(18)), Theme.Green, L);
+                MixedText.Draw(g, topStatus, Weight.Medium, 8.75f, s, new Rectangle(progCard.X + S(14), progCard.Y + S(6), progCard.Width - S(28), S(18)), Theme.Green);
 
                 int bx = progCard.X + S(14);
                 int bwTotal = progCard.Width - S(28);
@@ -2282,6 +2291,80 @@ namespace Pour
             return f;
         }
 
+        sealed class RowAct
+        {
+            public string Glyph, Key, Tip;
+            public Action Click;
+            public Color? Color;
+        }
+
+        internal bool CopyJob(Job j)
+        {
+            try
+            {
+                var paths = Job.FileDropPaths(j);
+                if (paths.Count == 0)
+                {
+                    ShowRowNotice(j, j != null && j.OpensFolder ? "Files not found (moved or deleted)" : "File not found (moved or deleted)");
+                    return false;
+                }
+                if (app.CopyFilesToClipboard(paths))
+                {
+                    if (j != null && rowNoticeId == j.Id) { rowNoticeId = 0; rowNoticeText = null; rowNoticeUntil = DateTime.MinValue; }
+                    rowCopiedId = j.Id;
+                    rowCopiedUntil = DateTime.Now.AddMilliseconds(1200);
+                    Invalidate();
+                    return true;
+                }
+                ShowRowNotice(j, "Couldn't copy to clipboard");
+            }
+            catch (Exception ex) { Log.Crash(ex); ShowRowNotice(j, "Couldn't copy to clipboard"); }
+            return false;
+        }
+
+        void ShowRowNotice(Job j, string msg)
+        {
+            rowNoticeId = j?.Id ?? 0;
+            rowNoticeText = msg;
+            rowNoticeUntil = DateTime.Now.AddMilliseconds(2500);
+            if (j != null && rowCopiedId == j.Id) { rowCopiedId = 0; rowCopiedUntil = DateTime.MinValue; }
+            Invalidate();
+        }
+
+        internal static bool ExceedsDragThreshold(Point start, Point current, int minPx, Size dragSize)
+        {
+            int tx = Math.Max(minPx, dragSize.Width);
+            int ty = Math.Max(minPx, dragSize.Height);
+            return Math.Abs(current.X - start.X) >= tx || Math.Abs(current.Y - start.Y) >= ty;
+        }
+
+        void StartJobDrag(Job j)
+        {
+            var paths = Job.FileDropPaths(j);
+            if (paths.Count == 0)
+            {
+                ShowRowNotice(j, j != null && j.OpensFolder ? "Files not found (moved or deleted)" : "File not found (moved or deleted)");
+                return;
+            }
+            bool prevSuppress = SuppressHide;
+            rowDragActive = true;
+            SuppressHide = true;
+            try
+            {
+                var data = new DataObject();
+                data.SetData(DataFormats.FileDrop, paths.ToArray());
+                DoDragDrop(data, DragDropEffects.Copy);
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+            finally
+            {
+                rowDragActive = false;
+                SuppressHide = prevSuppress;
+                hover = pressed = null;
+                Invalidate();
+            }
+        }
+
         void DrawRow(Graphics g, Job j, Rectangle r)
         {
             string rowKey = "row:" + j.Id, actPrefix = "act:" + j.Id + ":";
@@ -2297,13 +2380,16 @@ namespace Pour
             var inner = Rectangle.Inflate(r, -S(8), 0);
             string fmt = j.IsOsu ? j.OsuLabel : j.Gif ? "GIF · " + Fmt.Clock(j.ClipFrom) + " to " + Fmt.Clock(j.ClipTo) : j.Mp3 ? "MP3" : "MP4 · " + Settings.QualityLabel(j.Quality);
 
+            bool copied = rowCopiedId == j.Id && DateTime.Now < rowCopiedUntil;
+            bool hasNotice = rowNoticeId == j.Id && DateTime.Now < rowNoticeUntil && !string.IsNullOrEmpty(rowNoticeText);
+
             string right; Color rc; Color bar;
             switch (j.State)
             {
                 case JobState.Running:
                     right = j.Phase == "Finishing" ? "Finishing" : j.Progress >= 0 ? (int)(j.Progress * 100) + "%" : "…";
                     rc = Theme.AccentText; bar = Theme.Accent; break;
-                case JobState.Done: right = "Done"; rc = Theme.Green; bar = Theme.Green; break;
+                case JobState.Done: right = copied ? "Copied" : "Done"; rc = Theme.Green; bar = Theme.Green; break;
                 case JobState.Failed: right = "Failed"; rc = Theme.Red; bar = Theme.Red; break;
                 case JobState.Canceled: right = "Canceled"; rc = Theme.Dim; bar = Theme.Dim; break;
                 default: right = "Queued"; rc = Theme.Sub; bar = Theme.Track; break;
@@ -2314,27 +2400,47 @@ namespace Pour
             var top = new Rectangle(inner.X, r.Y + S(6), inner.Width, S(22));
             if (hov)
             {
-                var acts = new List<Tuple<string, string, Action>>();
-                if (j.Active) acts.Add(Tuple.Create(GCancel, "cancel", (Action)(() => app.Dl.Cancel(j))));
+                var acts = new List<RowAct>();
+                if (j.Active) acts.Add(new RowAct { Glyph = GCancel, Key = "cancel", Click = () => app.Dl.Cancel(j), Tip = "Cancel" });
                 if (j.State == JobState.Done && j.IsOsu)
                 {
-                    if (!string.IsNullOrEmpty(j.FilePath)) acts.Add(Tuple.Create(GFolder, "show", (Action)(() => app.ShowInFolder(j))));
+                    if (!j.Waiting && !string.IsNullOrEmpty(j.FilePath))
+                    {
+                        acts.Add(new RowAct
+                        {
+                            Glyph = copied ? GCheck : GCopy,
+                            Key = "copy",
+                            Click = () => CopyJob(j),
+                            Color = copied ? Theme.Green : (Color?)null,
+                            Tip = copied ? "Copied" : "Copy file"
+                        });
+                    }
+                    if (!string.IsNullOrEmpty(j.FilePath)) acts.Add(new RowAct { Glyph = GFolder, Key = "show", Click = () => app.ShowInFolder(j), Tip = "Show in folder" });
                 }
                 else if (j.State == JobState.Done)
                 {
-                    acts.Add(Tuple.Create(j.OpensFolder ? GFolder : GPlay, "open", (Action)(() => app.OpenResult(j))));
-                    if (!j.OpensFolder) acts.Add(Tuple.Create(GFolder, "show", (Action)(() => app.ShowInFolder(j))));
+                    acts.Add(new RowAct { Glyph = j.OpensFolder ? GFolder : GPlay, Key = "open", Click = () => app.OpenResult(j), Tip = j.OpensFolder ? "Open folder" : "Open" });
+                    acts.Add(new RowAct
+                    {
+                        Glyph = copied ? GCheck : GCopy,
+                        Key = "copy",
+                        Click = () => CopyJob(j),
+                        Color = copied ? Theme.Green : (Color?)null,
+                        Tip = copied ? "Copied" : (j.OpensFolder ? "Copy files" : "Copy file")
+                    });
+                    if (!j.OpensFolder) acts.Add(new RowAct { Glyph = GFolder, Key = "show", Click = () => app.ShowInFolder(j), Tip = "Show in folder" });
                 }
-                if ((j.State == JobState.Failed || j.State == JobState.Canceled) && !(j.Osu != null && j.Osu.Kind == OsuKind.Browser)) acts.Add(Tuple.Create(GRetry, "retry", (Action)(() => app.Dl.Retry(j))));
-                if (!j.Active) acts.Add(Tuple.Create(GCancel, "remove", (Action)(() => app.Dl.Remove(j))));
+                if ((j.State == JobState.Failed || j.State == JobState.Canceled) && !(j.Osu != null && j.Osu.Kind == OsuKind.Browser))
+                    acts.Add(new RowAct { Glyph = GRetry, Key = "retry", Click = () => app.Dl.Retry(j), Tip = "Retry" });
+                if (!j.Active) acts.Add(new RowAct { Glyph = GCancel, Key = "remove", Click = () => app.Dl.Remove(j), Tip = "Remove" });
                 int bw = S(26), x = inner.Right - bw * acts.Count;
                 foreach (var a in acts)
                 {
-                    IconButton(g, a.Item1, new Rectangle(x, top.Y - S(2), bw, bw), actPrefix + a.Item2, a.Item3, fIconSmall);
+                    IconButton(g, a.Glyph, new Rectangle(x, top.Y - S(2), bw, bw), actPrefix + a.Key, a.Click, fIconSmall, a.Color, a.Tip);
                     hits[hits.Count - 1].Right = rowMenu;
                     x += bw;
                 }
-                rightW = bw * acts.Count + S(6);
+                rightW = bw * acts.Count + S(8);
             }
             else if (j.NeedsBrowser) rightW = 0;
             else
@@ -2351,7 +2457,7 @@ namespace Pour
             }
 
             string title = j.DisplayTitle;
-            TextRenderer.DrawText(g, title, fBody, new Rectangle(top.X, top.Y, top.Width - rightW, top.Height), Theme.Text, L | Direction(title));
+            MixedText.Draw(g, title, Weight.Medium, 10f, s, new Rectangle(top.X, top.Y, Math.Max(0, top.Width - rightW), top.Height), Theme.Text);
 
             var br = new Rectangle(inner.X, r.Y + S(32), inner.Width, Math.Max(3, S(4)));
             Theme.Fill(g, br, Theme.Track, br.Height / 2f);
@@ -2370,33 +2476,41 @@ namespace Pour
 
             var parts = new List<string>();
             Color subc = Theme.Sub;
-            switch (j.State)
+            if (hasNotice)
             {
-                case JobState.Queued:
-                    parts.Add(fmt); parts.Add(app.Dl.ToolsReady || j.IsOsu ? "waiting" : "waiting for setup");
-                    if (j.OpenWhenDone || j.OpenGroup > 0) parts.Add("opens when done");
-                    break;
-                case JobState.Running:
-                    if (j.Count > 1 && j.Index > 0) parts.Add(j.Index + " of " + j.Count);
-                    if (j.Phase.Length > 0 && j.Phase != "Finishing") parts.Add(j.Phase);
-                    else if (j.Phase == "Finishing") parts.Add(j.Gif ? "making GIF" : j.Mp3 ? "converting to MP3" : "merging");
-                    if (!double.IsNaN(j.Total) && j.Total > 0) parts.Add(Fmt.Size(j.Total));
-                    var sp = Fmt.Speed(j.Speed); if (sp.Length > 0) parts.Add(sp);
-                    var et = Fmt.Eta(j.Eta); if (et.Length > 0) parts.Add(et);
-                    if (j.OpenWhenDone || j.OpenGroup > 0) parts.Add("opens when done");
-                    break;
-                case JobState.Done:
-                    parts.Add(fmt);
-                    if (j.IsOsu) { parts.Add(j.Note ?? "done"); break; }
-                    if (j.FilesDone > 1) parts.Add(j.FilesDone + " files");
-                    else try { if (j.FilePath != null && File.Exists(j.FilePath)) parts.Add(Fmt.Size(new FileInfo(j.FilePath).Length)); } catch { }
-                    if (j.Playlist && !string.IsNullOrEmpty(j.Error)) parts.Add("some skipped");
-                    parts.Add(j.OpensFolder ? "click for folder" : "click to open");
-                    break;
-                case JobState.Failed: parts.Add(j.Error ?? "Something went wrong"); subc = Theme.Red; break;
-                case JobState.Canceled: parts.Add(fmt); parts.Add("canceled"); break;
+                parts.Add(rowNoticeText);
+                subc = Theme.Red;
             }
-            TextRenderer.DrawText(g, string.Join("  ·  ", parts), fSmall, new Rectangle(inner.X, r.Y + S(39), inner.Width, S(17)), subc, L);
+            else
+            {
+                switch (j.State)
+                {
+                    case JobState.Queued:
+                        parts.Add(fmt); parts.Add(app.Dl.ToolsReady || j.IsOsu ? "waiting" : "waiting for setup");
+                        if (j.OpenWhenDone || j.OpenGroup > 0) parts.Add("opens when done");
+                        break;
+                    case JobState.Running:
+                        if (j.Count > 1 && j.Index > 0) parts.Add(j.Index + " of " + j.Count);
+                        if (j.Phase.Length > 0 && j.Phase != "Finishing") parts.Add(j.Phase);
+                        else if (j.Phase == "Finishing") parts.Add(j.Gif ? "making GIF" : j.Mp3 ? "converting to MP3" : "merging");
+                        if (!double.IsNaN(j.Total) && j.Total > 0) parts.Add(Fmt.Size(j.Total));
+                        var sp = Fmt.Speed(j.Speed); if (sp.Length > 0) parts.Add(sp);
+                        var et = Fmt.Eta(j.Eta); if (et.Length > 0) parts.Add(et);
+                        if (j.OpenWhenDone || j.OpenGroup > 0) parts.Add("opens when done");
+                        break;
+                    case JobState.Done:
+                        parts.Add(fmt);
+                        if (j.IsOsu) { parts.Add(j.Note ?? "done"); break; }
+                        if (j.FilesDone > 1) parts.Add(j.FilesDone + " files");
+                        else try { if (j.FilePath != null && File.Exists(j.FilePath)) parts.Add(Fmt.Size(new FileInfo(j.FilePath).Length)); } catch { }
+                        if (j.Playlist && !string.IsNullOrEmpty(j.Error)) parts.Add("some skipped");
+                        parts.Add(j.OpensFolder ? "click for folder" : "click to open");
+                        break;
+                    case JobState.Failed: parts.Add(j.Error ?? "Something went wrong"); subc = Theme.Red; break;
+                    case JobState.Canceled: parts.Add(fmt); parts.Add("canceled"); break;
+                }
+            }
+            MixedText.Draw(g, string.Join("  ·  ", parts), Weight.Medium, 8.75f, s, new Rectangle(inner.X, r.Y + S(39), inner.Width, S(17)), subc);
         }
 
         // ------------------------------------------------------------ Settings page
@@ -2416,7 +2530,8 @@ namespace Pour
         void RowText(Graphics g, Rectangle r, string title, string sub, int rightSpace)
         {
             TextRenderer.DrawText(g, title, fBody, new Rectangle(r.X + S(14), r.Y + S(4), r.Width - S(14) - rightSpace, S(20)), Theme.Text, L);
-            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(14) - rightSpace, S(17)), Theme.Sub, LPath);
+            if (Bidi.HasRtl(sub)) MixedText.Draw(g, sub, Weight.Medium, 8.75f, s, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(14) - rightSpace, S(17)), Theme.Sub);
+            else TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(14) - rightSpace, S(17)), Theme.Sub, LPath);
         }
 
         void ToggleRow(Graphics g, Rectangle r, string title, string sub, string key, bool on, Action flip)
@@ -2577,6 +2692,18 @@ namespace Pour
                     if (windowMoved) Location = new Point(dragStartWin.X + dx, dragStartWin.Y + dy);
                     return;
                 }
+                if (rowDragJob != null)
+                {
+                    if ((e.Button & MouseButtons.Left) == 0) rowDragJob = null;
+                    else if (ExceedsDragThreshold(rowDragStart, e.Location, S(6), SystemInformation.DragSize))
+                    {
+                        var dragJob = rowDragJob;
+                        rowDragJob = null;
+                        pressed = null;
+                        StartJobDrag(dragJob);
+                        return;
+                    }
+                }
                 UpdateHover(e.Location);
             }
             catch (Exception ex) { Log.Crash(ex); }
@@ -2598,8 +2725,21 @@ namespace Pour
             base.OnMouseDown(e);
             try
             {
+                rowDragJob = null;
                 var h = FindHit(e.Location);
                 pressed = h?.Key;
+                if (e.Button == MouseButtons.Left && h != null && h.Key.StartsWith("row:"))
+                {
+                    if (int.TryParse(h.Key.Substring(4), out int jid))
+                    {
+                        var j = app.Dl.Jobs.FirstOrDefault(x => x.Id == jid);
+                        if (j != null && j.State == JobState.Done && !j.Waiting)
+                        {
+                            rowDragJob = j;
+                            rowDragStart = e.Location;
+                        }
+                    }
+                }
                 if (e.Button == MouseButtons.Left && h != null && h.Key.StartsWith("cvs:"))
                 {
                     CvStartSlide(h.Key, e.X);
@@ -2631,6 +2771,7 @@ namespace Pour
             base.OnMouseUp(e);
             try
             {
+                rowDragJob = null;
                 if (windowDragging)
                 {
                     windowDragging = false;
@@ -2670,7 +2811,7 @@ namespace Pour
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-            if (!Capture) { windowDragging = windowMoved = false; sliderDragKey = null; }
+            if (!Capture) { windowDragging = windowMoved = false; sliderDragKey = null; rowDragJob = null; }
         }
 
         protected override void Dispose(bool disposing)
@@ -2748,6 +2889,10 @@ namespace Pour
         }
 
         // test harness: draw the current state to a picture
+        internal bool RowDragActiveForTest { get => rowDragActive; set => rowDragActive = value; }
+        internal int RowCopiedIdForTest => rowCopiedId;
+        internal string RowNoticeTextForTest => rowNoticeText;
+        internal void SetRowCopiedForTest(int jobId) { rowCopiedId = jobId; rowCopiedUntil = DateTime.Now.AddSeconds(5); }
         internal void SwitchPageForTest(NavPage page) => SwitchPage(page);
         internal void ClickAwayForTest() => OnDeactivate(EventArgs.Empty);
         internal Rectangle HitForTest(string key) => hits.LastOrDefault(h => h.Key == key)?.R ?? Rectangle.Empty;

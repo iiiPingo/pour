@@ -25,7 +25,7 @@ namespace Pour
             string dir = args.Length > 0 ? args[0] : ".";
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
             CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
-            try { Logic(); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); }
+            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
@@ -1464,6 +1464,199 @@ namespace Pour
             app.RefreshAppearance();
             Check("turning osu! Mode off hides sidebar and restores terracotta",
                 p.NavWForTest == 0 && p.Width == Sc(412) && Theme.Accent.ToArgb() == Theme.DefaultAccent.ToArgb());
+
+            RenderArabicCompare(dir);
+        }
+
+        static void DragCopyArabicTests(string dir)
+        {
+            // 1. Embedded fonts + DPI pixel scaling
+            var asm = typeof(Fonts).Assembly;
+            Check("five bundled font files", Fonts.Files.Length == 5);
+            foreach (var f in Fonts.Files)
+                Check("embedded font: " + f, asm.GetManifestResourceStream("fonts." + f) != null);
+
+            foreach (var f in new[] { "NotoSansArabic-Medium.ttf", "NotoSansArabic-SemiBold.ttf", "NotoSansArabic-Bold.ttf" })
+            {
+                using (var st = asm.GetManifestResourceStream("fonts." + f))
+                {
+                    var tables = ReadFontTables(st);
+                    Check("hinted static Noto font: " + f, tables.Contains("fpgm") && tables.Contains("prep") && !tables.Contains("fvar"));
+                }
+            }
+
+            Check("Noto Sans Arabic loads", Fonts.Family(Fonts.Arabic) != null || Fonts.Family(Fonts.ArabicMedium) != null);
+            foreach (Weight w in Enum.GetValues(typeof(Weight)))
+                foreach (bool ar in new[] { false, true })
+                {
+                    var f = Fonts.Get(w, 12f, 1.5f, ar);
+                    Check(w + (ar ? " Arabic" : " Lexend") + " 12pt at 150% is 24px",
+                        f.Unit == GraphicsUnit.Pixel && Math.Abs(f.Size - 24f) < 0.01f
+                        && f.Name.StartsWith(ar ? "Noto Sans Arabic" : "Lexend"));
+                }
+            Check("cached font reference identity", ReferenceEquals(Fonts.Get(Weight.Bold, 10f, 1f, true), Fonts.Get(Weight.Bold, 10f, 1f, true)));
+
+            // 2. Arabic & mixed-script Bidi run splitting
+            string Show(string t)
+            {
+                var runs = Bidi.VisualOrder(Bidi.Runs(t, out bool rtl), rtl);
+                return (rtl ? "RTL " : "LTR ") + string.Join("|", runs.Select(x => (x.Arabic ? "A" : "L") + (x.Rtl ? "<" : ">") + x.Of(t)));
+            }
+            Check("English title: one Lexend LTR run", Show("Coffee espresso guide") == "LTR L>Coffee espresso guide");
+            Check("Arabic title: one Noto RTL run", Show("مو عاجبك سو احسن منه") == "RTL A<مو عاجبك سو احسن منه");
+            Check("Arabic punctuation stays in RTL run", Show("هلا والله، كيف الحال؟") == "RTL A<هلا والله، كيف الحال؟");
+            Check("mixed Arabic-first title orders runs visually", Show("شرح YouTube 4K كامل") == "RTL A< كامل|L>YouTube 4K|A<شرح ");
+            Check("mixed English-first title keeps Arabic run", Show("Song by أحمد today") == "LTR L>Song by |A<أحمد|L> today");
+            Check("RtlParagraph ignores leading spaces and digits", Bidi.RtlParagraph("  123 مرحبا") && !Bidi.RtlParagraph("123"));
+            Check("Prefix never splits emoji surrogate pair", Bidi.Prefix("ab\U0001F600cd", 3) == "ab");
+            var parts = Bidi.Runs("x مرحبا y 12 مع السلامة!", out _);
+            Check("Bidi runs partition string exactly", parts.Sum(x => x.Length) == "x مرحبا y 12 مع السلامة!".Length && parts.All(x => x.Length > 0));
+
+            // 3. FileDropPaths + playlist file tracking + missing-file safety
+            string tmp = Path.Combine(dir, "drag-copy-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                string f1 = Path.Combine(tmp, "one.mp4");
+                string plDir = Path.Combine(tmp, "Playlist");
+                Directory.CreateDirectory(plDir);
+                string p1 = Path.Combine(plDir, "001 - a.mp3");
+                string p2 = Path.Combine(plDir, "002 - b.mp3");
+                File.WriteAllBytes(f1, new byte[] { 1, 2 });
+                File.WriteAllBytes(p1, new byte[] { 1, 2 });
+                File.WriteAllBytes(p2, new byte[] { 1, 2 });
+
+                var singleDone = new Job { State = JobState.Done, FilePath = f1, FilesDone = 1 };
+                var singleDrop = Job.FileDropPaths(singleDone);
+                Check("FileDropPaths returns single existing file", singleDrop.Count == 1 && singleDrop[0] == f1);
+
+                var queued = new Job { State = JobState.Running, FilePath = f1 };
+                Check("FileDropPaths skips unfinished jobs", Job.FileDropPaths(queued).Count == 0);
+                var waitingOsu = new Job { State = JobState.Done, FilePath = f1, HeldPath = f1 };
+                Check("FileDropPaths skips waiting osu! jobs", Job.FileDropPaths(waitingOsu).Count == 0);
+
+                var dl = new Downloader(new Settings());
+                var plJob = new Job { State = JobState.Running, Playlist = true, Count = 2 };
+                dl.OnOut(plJob, "[file]" + p1);
+                dl.OnOut(plJob, "[file]" + p1);
+                dl.OnOut(plJob, "[file]" + p2);
+                plJob.State = JobState.Done;
+                var plDrop = Job.FileDropPaths(plJob);
+                Check("Downloader [file] tracks unique playlist files", plJob.FilePaths.Count == 2 && plDrop.Count == 2 && plDrop[0] == p1 && plDrop[1] == p2);
+
+                File.Delete(p1);
+                var partialDrop = Job.FileDropPaths(plJob);
+                Check("FileDropPaths filters out deleted playlist track", partialDrop.Count == 1 && partialDrop[0] == p2);
+
+                File.Delete(p2);
+                Check("FileDropPaths returns empty when all tracked files are gone", Job.FileDropPaths(plJob).Count == 0);
+
+                // Legacy/fallback playlist without tracked FilePaths returns folder if it exists
+                string p3 = Path.Combine(plDir, "003 - c.mp3");
+                File.WriteAllBytes(p3, new byte[] { 1 });
+                var folderFallback = new Job { State = JobState.Done, Playlist = true, Count = 3, FilesDone = 3, FilePath = p3 };
+                var fbDrop = Job.FileDropPaths(folderFallback);
+                Check("FileDropPaths falls back to playlist folder when individual paths aren't tracked", fbDrop.Count == 1 && fbDrop[0] == plDir);
+
+                Directory.Delete(plDir, true);
+                Check("FileDropPaths returns empty when fallback folder is deleted", Job.FileDropPaths(folderFallback).Count == 0);
+
+                File.Delete(f1);
+                Check("FileDropPaths returns empty when single file is deleted", Job.FileDropPaths(singleDone).Count == 0);
+
+                // 4. Drag threshold + UI hits + missing-file notice + OnDeactivate guard
+                Check("drag threshold ignores tiny jitter", !PourPanel.ExceedsDragThreshold(new Point(10, 10), new Point(14, 14), 6, new Size(4, 4)));
+                Check("drag threshold triggers at >= 6px", PourPanel.ExceedsDragThreshold(new Point(10, 10), new Point(16, 10), 6, new Size(4, 4)));
+                Check("drag threshold honors larger SystemInformation.DragSize", !PourPanel.ExceedsDragThreshold(new Point(10, 10), new Point(17, 10), 6, new Size(10, 10))
+                    && PourPanel.ExceedsDragThreshold(new Point(10, 10), new Point(20, 10), 6, new Size(10, 10)));
+
+                var st = new Settings { KeepOnTop = false, OsuMode = false };
+                var app = new App(st, null);
+                var p = app.Panel;
+                var _ = p.Handle;
+                string liveFile = Path.Combine(tmp, "live.mp4");
+                File.WriteAllBytes(liveFile, new byte[] { 9, 9 });
+                var doneSingle = new Job { Url = "https://a.com/d1", Title = "مو عاجبك", State = JobState.Done, FilesDone = 1, Quality = "1080", FilePath = liveFile };
+                var doneMissing = new Job { Url = "https://a.com/d2", Title = "Gone", State = JobState.Done, FilesDone = 1, Quality = "1080", FilePath = Path.Combine(tmp, "missing.mp4") };
+                app.Dl.Jobs.Add(doneSingle);
+                app.Dl.Jobs.Add(doneMissing);
+                p.SwitchPageForTest(NavPage.Downloads);
+                p.Relayout();
+                using (var bmp = new Bitmap(p.Width, p.Height))
+                    p.PaintForTest(bmp, "row:" + doneSingle.Id);
+
+                var rOpen = p.HitForTest("act:" + doneSingle.Id + ":open");
+                var rCopy = p.HitForTest("act:" + doneSingle.Id + ":copy");
+                var rShow = p.HitForTest("act:" + doneSingle.Id + ":show");
+                var rRem = p.HitForTest("act:" + doneSingle.Id + ":remove");
+                Check("completed row hover has Play, Copy, Folder, Remove buttons in order",
+                    !rOpen.IsEmpty && !rCopy.IsEmpty && !rShow.IsEmpty && !rRem.IsEmpty
+                    && rOpen.Right <= rCopy.X && rCopy.Right <= rShow.X && rShow.Right <= rRem.X);
+
+                Check("CopyJob on missing file sets notice instead of crashing",
+                    !p.CopyJob(doneMissing) && p.RowCopiedIdForTest == 0 && !string.IsNullOrEmpty(p.RowNoticeTextForTest));
+
+                p.Show();
+                p.RowDragActiveForTest = true;
+                p.ClickAwayForTest();
+                Check("panel stays open during active row drag-and-drop", p.Visible);
+                p.RowDragActiveForTest = false;
+                p.Hide();
+            }
+            finally { try { Directory.Delete(tmp, true); } catch { } }
+        }
+
+        static HashSet<string> ReadFontTables(Stream st)
+        {
+            var r = new BinaryReader(st);
+            r.ReadBytes(4);
+            int n = (r.ReadByte() << 8) | r.ReadByte();
+            r.ReadBytes(6);
+            var set = new HashSet<string>();
+            for (int i = 0; i < n; i++) { set.Add(Encoding.ASCII.GetString(r.ReadBytes(4))); r.ReadBytes(12); }
+            return set;
+        }
+
+        static void RenderArabicCompare(string dir)
+        {
+            string mediaDir = Path.Combine(dir, "arabic-sample-files");
+            Directory.CreateDirectory(mediaDir);
+            string clip1 = Path.Combine(mediaDir, "clip1.mp4");
+            string clip2 = Path.Combine(mediaDir, "clip2.mp4");
+            string plDir = Path.Combine(mediaDir, "Arabic Playlist");
+            Directory.CreateDirectory(plDir);
+            string pl1 = Path.Combine(plDir, "001 - song.mp3");
+            File.WriteAllBytes(clip1, new byte[] { 1, 2, 3, 4 });
+            File.WriteAllBytes(clip2, new byte[] { 1, 2, 3, 4 });
+            File.WriteAllBytes(pl1, new byte[] { 1, 2, 3, 4 });
+
+            var st = new Settings { Playlist = false, OsuMode = false };
+            var app = new App(st, null);
+            var p = app.Panel;
+            var _ = p.Handle;
+            var j1 = new Job { Url = "https://a.com/ar1", Title = "مو عاجبك سو احسن منه", State = JobState.Done, FilesDone = 1, Quality = "1080", FilePath = clip1 };
+            var j2 = new Job { Url = "https://a.com/ar2", Title = "شرح YouTube 4K كامل - مو عاجبك", State = JobState.Done, FilesDone = 1, Quality = "1080", FilePath = clip2 };
+            var j3 = new Job { Url = "https://a.com/ar3", Title = "أغاني عربية 2026 Playlist", State = JobState.Done, Mp3 = true, Playlist = true, Count = 12, FilesDone = 12, FilePath = pl1 };
+            app.Dl.Jobs.Add(j1);
+            app.Dl.Jobs.Add(j2);
+            app.Dl.Jobs.Add(j3);
+            p.SwitchPageForTest(NavPage.Downloads);
+            p.Relayout();
+
+            p.ApplyTheme(ThemeMode.Dark);
+            using (var b = new Bitmap(p.Width, p.Height)) { p.PaintForTest(b); b.Save(Path.Combine(dir, "arabic-dark.png"), ImageFormat.Png); }
+            using (var b = new Bitmap(p.Width, p.Height)) { p.PaintForTest(b, "row:" + j1.Id); b.Save(Path.Combine(dir, "arabic-dark-hover.png"), ImageFormat.Png); }
+            p.SetRowCopiedForTest(j1.Id);
+            using (var b = new Bitmap(p.Width, p.Height)) { p.PaintForTest(b, "row:" + j1.Id); b.Save(Path.Combine(dir, "arabic-dark-copied.png"), ImageFormat.Png); }
+            p.SetRowCopiedForTest(0);
+
+            p.ApplyTheme(ThemeMode.Oled);
+            using (var b = new Bitmap(p.Width, p.Height)) { p.PaintForTest(b, "row:" + j1.Id); b.Save(Path.Combine(dir, "arabic-oled-hover.png"), ImageFormat.Png); }
+
+            p.ApplyTheme(ThemeMode.Light);
+            using (var b = new Bitmap(p.Width, p.Height)) { p.PaintForTest(b, "row:" + j1.Id); b.Save(Path.Combine(dir, "arabic-light-hover.png"), ImageFormat.Png); }
+
+            p.ApplyTheme(ThemeMode.Dark);
         }
 
         static T WaitTask<T>(Task<T> task)

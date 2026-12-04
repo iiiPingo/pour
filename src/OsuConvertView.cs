@@ -46,7 +46,7 @@ namespace Pour
         string cvStableDir;         // looked up when the tab opens, not on every paint
         float cvScrollPx, cvScrollGoal;
         int cvContentH, cvViewTop, cvViewH;
-        TextBox cvName, cvPresetName;
+        CrispTextBox cvName, cvPresetName;
         string cvNameCue, cvPresetCue;
         Form cvPopup;
         readonly Dictionary<string, Bitmap> cvThumbs = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
@@ -215,9 +215,9 @@ namespace Pour
         }
 
         // ------------------------------------------------------------ text boxes (only in places that never scroll)
-        TextBox CvBox(string cue)
+        CrispTextBox CvBox(string cue)
         {
-            var b = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody, Visible = false, MaxLength = 80 };
+            var b = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody, Visible = false, MaxLength = 80 };
             b.HandleCreated += (o, e) => { cvNameCue = cvPresetCue = null; if (cue.Length > 0) Native.SendMessage(b.Handle, 0x1501, (IntPtr)1, cue); };
             b.KeyDown += (o, e) =>
             {
@@ -437,7 +437,7 @@ namespace Pour
             }
             else { title = cvTargets.Count + " skins"; sub = string.Join(", ", cvTargets.Select(t => t.Name)); }
             int tx = tile.Right + S(10), tw = card.Right - S(92) - tx;
-            TextRenderer.DrawText(g, title, fBold, new Rectangle(tx, card.Y + S(8), tw, S(21)), Theme.Text, L | Direction(title));
+            MixedText.Draw(g, title, Weight.Bold, 10f, s, new Rectangle(tx, card.Y + S(8), tw, S(21)), Theme.Text);
             TextRenderer.DrawText(g, sub, fSmall, new Rectangle(tx, card.Y + S(30), tw, S(18)), Theme.Sub, L);
 
             AddHit(card, "cvtarget", () => CvPickTargets(card), null, "Pick one skin, or tick several to convert them together");
@@ -1183,7 +1183,7 @@ namespace Pour
             AddHit(r, key, () => { CvUsePreset(p); CvShowTab(CvTab.Mix); });
             bool audio = (p.Parts & (SkinPart.Hitsounds | SkinPart.MenuAudio)) != 0;
             int right = r.Right - S(40) - (audio ? S(32) : 0);
-            TextRenderer.DrawText(g, p.Name, fBody, new Rectangle(r.X + S(12), r.Y + S(5), right - r.X - S(16), S(21)), Theme.Text, L | Direction(p.Name));
+            MixedText.Draw(g, p.Name, Weight.Medium, 10f, s, new Rectangle(r.X + S(12), r.Y + S(5), right - r.X - S(16), S(21)), Theme.Text);
             string groups = p.Parts == SkinPart.All ? "All five groups" : string.Join(", ", OsuSkinManifest.Parts.Where(x => (p.Parts & x) != 0).Select(OsuSkinManifest.ShortLabel));
             int tweaked = p.Tweaks?.Total ?? 0;
             string tweakText = tweaked == 0 ? "" : tweaked + (tweaked == 1 ? " tweak" : " tweaks");
@@ -1305,7 +1305,7 @@ namespace Pour
                 if (r.Bottom < cvViewTop || r.Y > cvViewTop + cvViewH) continue;
                 CvCardBox(g, r);
                 string key = "cvbackup" + Path.GetFileName(b.Dir);
-                TextRenderer.DrawText(g, b.Name, fBody, new Rectangle(r.X + S(12), r.Y + S(5), r.Width - S(132), S(21)), Theme.Text, L | Direction(b.Name ?? ""));
+                MixedText.Draw(g, b.Name, Weight.Medium, 10f, s, new Rectangle(r.X + S(12), r.Y + S(5), r.Width - S(132), S(21)), Theme.Text);
                 TextRenderer.DrawText(g, b.Created.ToString("MMM d, HH:mm") + "  ·  " + (b.IsFolder ? "skin folder" : ".osk file") + (b.Bytes > 0 ? "  ·  " + Fmt.Size(b.Bytes) : ""), fSmall,
                     new Rectangle(r.X + S(12), r.Y + S(27), r.Width - S(132), S(17)), Theme.Sub, L);
                 var backup = b;
@@ -1384,7 +1384,7 @@ namespace Pour
         readonly bool multi;
         List<SkinEntry> all, shown;
         readonly List<SkinEntry> picked;
-        readonly TextBox search;
+        readonly CrispTextBox search;
         readonly Func<SkinEntry, Bitmap> thumb;
         readonly Action<List<SkinEntry>> done;
         readonly Action browse, closed;
@@ -1423,17 +1423,17 @@ namespace Pour
             BackColor = Theme.MenuBack;
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            fBody = Theme.Ui(9.5f);
-            fBold = Theme.UiBold(9.5f);
-            fSmall = Theme.Ui(8.25f);
-            fIcon = new Font(Theme.IconFont, 9f);
+            fBody = Theme.Ui(Weight.Medium, 9.5f, scale);
+            fBold = Theme.Ui(Weight.Bold, 9.5f, scale);
+            fSmall = Theme.Ui(Weight.Medium, 8.25f, scale);
+            fIcon = Theme.Icon(9f, scale);
 
             var wa = Screen.FromPoint(at).WorkingArea;
             int height = Math.Min(S(46) + RowH * 8 + S(46), wa.Height - S(16));
             Bounds = new Rectangle(Math.Max(wa.Left + S(4), Math.Min(at.X, wa.Right - width - S(4))),
                 Math.Max(wa.Top + S(4), Math.Min(at.Y, wa.Bottom - height - S(4))), width, height);
 
-            search = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody };
+            search = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody };
             search.HandleCreated += (o, e) => Native.SendMessage(search.Handle, 0x1501, (IntPtr)1, "Search by name or author");
             search.TextChanged += (o, e) => { try { scrollPx = scrollGoal = 0; Filter(); } catch (Exception ex) { Log.Crash(ex); } };
             var box = SearchBox;
@@ -1621,7 +1621,7 @@ namespace Pour
                 var g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                Theme.Crisp(g);
                 g.Clear(Theme.MenuBack);
                 Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Theme.Border, S(8), Math.Max(1, s));
                 const TextFormatFlags left = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
@@ -1664,10 +1664,10 @@ namespace Pour
                     string sub = !string.IsNullOrWhiteSpace(item.Author) ? "by " + item.Author : "";
                     if (!string.IsNullOrWhiteSpace(item.IniName) && !item.IniName.Equals(item.Name, StringComparison.OrdinalIgnoreCase))
                         sub = item.IniName + (sub.Length > 0 ? "  ·  " + sub : "");
-                    if (sub.Length == 0) TextRenderer.DrawText(g, item.Name, fBody, new Rectangle(tx, y, tw, RowH), Theme.Text, left);
+                    if (sub.Length == 0) MixedText.Draw(g, item.Name, Weight.Medium, 9.5f, s, new Rectangle(tx, y, tw, RowH), Theme.Text);
                     else
                     {
-                        TextRenderer.DrawText(g, item.Name, fBody, new Rectangle(tx, y + S(4), tw, S(19)), Theme.Text, left);
+                        MixedText.Draw(g, item.Name, Weight.Medium, 9.5f, s, new Rectangle(tx, y + S(4), tw, S(19)), Theme.Text);
                         TextRenderer.DrawText(g, sub, fSmall, new Rectangle(tx, y + S(23), tw, S(17)), Theme.Dim, left);
                     }
                 }
@@ -1693,7 +1693,7 @@ namespace Pour
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { scrollAnim.Dispose(); fBody.Dispose(); fBold.Dispose(); fSmall.Dispose(); fIcon.Dispose(); }
+            if (disposing) { scrollAnim.Dispose(); }
             base.Dispose(disposing);
         }
     }
@@ -1706,7 +1706,7 @@ namespace Pour
         readonly float s;
         readonly bool colour;
         readonly string title;
-        readonly TextBox box;
+        readonly CrispTextBox box;
         readonly Action<string> done;
         readonly Action clear, closed;
         readonly Font fBody, fBold, fSmall;
@@ -1736,16 +1736,16 @@ namespace Pour
             BackColor = Theme.MenuBack;
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            fBody = Theme.Ui(9.5f);
-            fBold = Theme.UiBold(9.5f);
-            fSmall = Theme.Ui(8.75f);
+            fBody = Theme.Ui(Weight.Medium, 9.5f, scale);
+            fBold = Theme.Ui(Weight.Bold, 9.5f, scale);
+            fSmall = Theme.Ui(Weight.Medium, 8.75f, scale);
 
             int width = S(264), height = S(colour ? 188 : 118);
             var wa = Screen.FromPoint(rightTop).WorkingArea;
             int y = rightTop.Y + height <= wa.Bottom - S(4) ? rightTop.Y : Math.Max(wa.Top + S(4), rightTop.Y - height - S(40));
             Bounds = new Rectangle(Math.Max(wa.Left + S(4), Math.Min(rightTop.X - width, wa.Right - width - S(4))), y, width, height);
 
-            box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody, Text = value ?? "", MaxLength = colour ? 7 : 80 };
+            box = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody, Text = value ?? "", MaxLength = colour ? 7 : 80 };
             if (colour) box.HandleCreated += (o, e) => Native.SendMessage(box.Handle, 0x1501, (IntPtr)1, "#FF5C9E");
             box.TextChanged += (o, e) => { bad = false; Invalidate(); };
             var f = Field;
@@ -1849,7 +1849,7 @@ namespace Pour
                 var g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                Theme.Crisp(g);
                 g.Clear(Theme.MenuBack);
                 Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Theme.Border, S(8), Math.Max(1, s));
                 const TextFormatFlags left = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
@@ -1885,7 +1885,6 @@ namespace Pour
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { fBody.Dispose(); fBold.Dispose(); fSmall.Dispose(); }
             base.Dispose(disposing);
         }
     }

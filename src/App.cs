@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -440,19 +441,32 @@ namespace Pour
             catch { }
         }
 
-        public bool CopyFileToClipboard(string path)
+        public bool CopyFilesToClipboard(IList<string> paths)
         {
             try
             {
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
-                ignoreClipUntil = DateTime.Now.AddSeconds(1);
+                if (paths == null || paths.Count == 0) return false;
                 var files = new System.Collections.Specialized.StringCollection();
-                files.Add(path);
-                Clipboard.SetFileDropList(files);
-                return true;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in paths)
+                {
+                    if (string.IsNullOrEmpty(p) || !seen.Add(p)) continue;
+                    if (File.Exists(p) || Directory.Exists(p)) files.Add(p);
+                }
+                if (files.Count == 0) return false;
+                ignoreClipUntil = DateTime.Now.AddSeconds(1);
+                for (int i = 0; i < 4; i++)
+                {
+                    try { Clipboard.SetFileDropList(files); return true; }
+                    catch (Exception ex) { if (i == 3) Log.Crash(ex); else Thread.Sleep(30); }
+                }
+                return false;
             }
             catch (Exception ex) { Log.Crash(ex); return false; }
         }
+
+        public bool CopyFileToClipboard(string path) =>
+            CopyFilesToClipboard(string.IsNullOrEmpty(path) ? null : new[] { path });
 
         public bool CopyTextToClipboard(string text)
         {
@@ -573,11 +587,13 @@ namespace Pour
             {
                 if (j.Waiting) m.Items.Add(Item("Open lazer now", OpenLazer));
                 m.Items.Add(Item("Open in browser", () => OpenLink(j.Url)));
+                if (!j.Waiting && !string.IsNullOrEmpty(j.FilePath)) m.Items.Add(Item("Copy file", () => Panel.CopyJob(j)));
                 if (!string.IsNullOrEmpty(j.FilePath)) m.Items.Add(Item("Show in folder", () => ShowInFolder(j)));
             }
             else if (j.State == JobState.Done)
             {
                 m.Items.Add(Item("Open", () => OpenResult(j)));
+                m.Items.Add(Item(j.OpensFolder ? "Copy files" : "Copy file", () => Panel.CopyJob(j)));
                 m.Items.Add(Item("Show in folder", () => ShowInFolder(j)));
             }
             m.Items.Add(Item("Copy link", () => { ignoreClipUntil = DateTime.Now.AddSeconds(1); try { Clipboard.SetText(j.Url); } catch { } }));

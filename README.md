@@ -29,7 +29,7 @@ On Linux it builds against Mono (`mono-devel`).
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) do the heavy lifting. They are downloaded at runtime, not bundled.
 
 ## Third-party
-- [Lexend](https://fonts.google.com/specimen/Lexend), SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
+- [Lexend](https://fonts.google.com/specimen/Lexend) and [Noto Sans Arabic](https://fonts.google.com/noto/specimen/Noto+Sans+Arabic), SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
 
 ## License
 PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`.

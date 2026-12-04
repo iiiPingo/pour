@@ -481,6 +481,7 @@ namespace Pour
         public double Speed = double.NaN, Eta = double.NaN, Total = double.NaN;
         public string Error;
         public string FilePath;
+        public readonly List<string> FilePaths = new List<string>();
         public int Index, Count, FilesDone;
         public Process Proc;
         public bool CancelRequested, RemoveAfter;
@@ -502,6 +503,39 @@ namespace Pour
         public string ResultFolder
         {
             get { try { return string.IsNullOrEmpty(FilePath) ? null : Path.GetDirectoryName(FilePath); } catch { return null; } }
+        }
+
+        // resolves real file/folder paths on disk for Copy and drag-and-drop
+        public static List<string> FileDropPaths(Job j)
+        {
+            var result = new List<string>();
+            if (j == null || j.State != JobState.Done || j.Waiting) return result;
+            try
+            {
+                if (j.FilePaths.Count > 0)
+                {
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var p in j.FilePaths)
+                    {
+                        if (string.IsNullOrEmpty(p) || !seen.Add(p)) continue;
+                        if (File.Exists(p) || Directory.Exists(p)) result.Add(p);
+                    }
+                    return result;
+                }
+                if (string.IsNullOrEmpty(j.FilePath)) return result;
+                if (j.OpensFolder)
+                {
+                    string dir = j.ResultFolder;
+                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) result.Add(dir);
+                    else if (File.Exists(j.FilePath)) result.Add(j.FilePath);
+                }
+                else if (File.Exists(j.FilePath))
+                {
+                    result.Add(j.FilePath);
+                }
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+            return result;
         }
 
         public string DisplayTitle => !string.IsNullOrEmpty(Title) ? Title : Fmt.ShortUrl(Url);
@@ -769,7 +803,7 @@ namespace Pour
         void Start(Job j)
         {
             j.State = JobState.Running; j.Progress = -1; j.Phase = "Starting"; j.Error = null; j.FilesDone = 0;
-            j.FilePath = null; j.Index = j.Count = 0; j.Total = double.NaN;     // a retry must not reuse the last run's file
+            j.FilePath = null; j.FilePaths.Clear(); j.Index = j.Count = 0; j.Total = double.NaN;     // a retry must not reuse the last run's file
             if (j.IsOsu) { StartOsu(j); return; }
             try
             {
@@ -837,7 +871,9 @@ namespace Pour
                     j.Cts = null; cts.Dispose();
                     if (result != null)
                     {
-                        j.Note = result.Note; j.FilePath = result.FilePath; j.CancelRequested = false;
+                        j.Note = result.Note; j.FilePath = result.FilePath; j.FilePaths.Clear();
+                        if (!string.IsNullOrEmpty(result.FilePath)) j.FilePaths.Add(result.FilePath);
+                        j.CancelRequested = false;
                         j.HeldPath = result.HeldPath;
                         // handed over between the download finishing and this row hearing about it
                         if (j.HeldPath != null && !File.Exists(j.HeldPath)) { j.HeldPath = null; j.Note = "Sent to osu!"; }
@@ -897,6 +933,7 @@ namespace Pour
         {
             j.Proc = null;
             j.FilePath = null;
+            j.FilePaths.Clear();
             if (!j.CancelRequested)
             {
                 if (code == 0 && File.Exists(made))
@@ -907,6 +944,7 @@ namespace Pour
                         string dest = FreeGifPath(s.Folder, Path.GetFileNameWithoutExtension(clip));
                         File.Move(made, dest);
                         j.FilePath = dest;
+                        j.FilePaths.Add(dest);
                     }
                     catch (Exception ex) { j.Error = "Couldn't save the GIF: " + ex.Message; code = 1; }
                 }
@@ -928,7 +966,7 @@ namespace Pour
             try { Directory.Delete(dir, true); } catch { }
         }
 
-        void OnOut(Job j, string line)
+        internal void OnOut(Job j, string line)
         {
             if (line.StartsWith("[pour]"))
             {
@@ -957,7 +995,15 @@ namespace Pour
                 j.Progress = -1; j.Phase = "Starting";
                 Raise();
             }
-            else if (line.StartsWith("[file]")) { j.FilePath = line.Substring(6).Trim(); j.FilesDone++; Raise(); }
+            else if (line.StartsWith("[file]"))
+            {
+                string fp = line.Substring(6).Trim();
+                j.FilePath = fp;
+                if (!string.IsNullOrEmpty(fp) && !j.FilePaths.Any(x => string.Equals(x, fp, StringComparison.OrdinalIgnoreCase)))
+                    j.FilePaths.Add(fp);
+                j.FilesDone++;
+                Raise();
+            }
         }
 
         static readonly Regex ErrRx = new Regex(@"^ERROR:\s*(\[[^\]]+\]\s*[^:\s]+:\s*)?");

@@ -151,8 +151,17 @@ namespace Pour
         public static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
         static readonly string UiFamily = FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
 
-        public static Font Ui(float size) => AppFonts.Make(AppFonts.Medium, size, false) ?? new Font(UiFamily, size);
-        public static Font UiBold(float size) => AppFonts.Make(AppFonts.Bold, size, true) ?? new Font(UiFamily, size, FontStyle.Bold);
+        public static Font Ui(float size) => Fonts.Get(Weight.Medium, size, Fonts.PrimaryScale());
+        public static Font UiBold(float size) => Fonts.Get(Weight.Bold, size, Fonts.PrimaryScale());
+        public static Font Ui(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale);
+        public static Font UiArabic(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale, true);
+        public static Font Icon(float pt, float scale) => Fonts.Plain(IconFont, pt, scale);
+
+        public static void Crisp(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        }
 
         static bool FontExists(string name)
         {
@@ -190,7 +199,7 @@ namespace Pour
         public static Color LogoA { get; private set; } = DefaultLogoA;
         public static Color LogoB { get; private set; } = DefaultLogoB;
         static readonly Dictionary<int, Bitmap> logos = new Dictionary<int, Bitmap>();
-        static Icon appIcon;
+        static System.Drawing.Icon appIcon;
         static bool appIconMade;
 
         public static void SetLogoColours(Color c)
@@ -204,7 +213,7 @@ namespace Pour
             appIconMade = false;
         }
 
-        public static Icon AppIcon
+        public static System.Drawing.Icon AppIcon
         {
             get
             {
@@ -215,13 +224,13 @@ namespace Pour
                     {
                         using (var st = typeof(Theme).Assembly.GetManifestResourceStream("pour.ico"))
                         {
-                            if (st != null) { appIcon = new Icon(st); return appIcon; }
+                            if (st != null) { appIcon = new System.Drawing.Icon(st); return appIcon; }
                         }
                     }
                     using (var bmp = RenderLogo(64))
                     {
                         IntPtr h = bmp.GetHicon();
-                        using (var tmp = Icon.FromHandle(h)) appIcon = (Icon)tmp.Clone();
+                        using (var tmp = System.Drawing.Icon.FromHandle(h)) appIcon = (System.Drawing.Icon)tmp.Clone();
                         Native.DestroyIcon(h);
                     }
                     appIconMade = true;
@@ -324,43 +333,8 @@ namespace Pour
 
     static class AppFonts
     {
-        public static FontFamily Medium, Bold;
-        static readonly System.Drawing.Text.PrivateFontCollection[] pfc =
-            { new System.Drawing.Text.PrivateFontCollection(), new System.Drawing.Text.PrivateFontCollection() };
-
-        [DllImport("gdi32.dll")] static extern IntPtr AddFontMemResourceEx(IntPtr pb, uint cb, IntPtr pdv, ref uint pcFonts);
-
-        static AppFonts()
-        {
-            try
-            {
-                bool windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-                var names = new[] { "fonts.Lexend-Medium.ttf", "fonts.Lexend-Bold.ttf" };
-                for (int i = 0; i < names.Length; i++)
-                {
-                    byte[] data;
-                    using (var st = typeof(AppFonts).Assembly.GetManifestResourceStream(names[i]))
-                    {
-                        if (st == null) return;
-                        data = new byte[st.Length];
-                        int read = 0;
-                        while (read < data.Length) { int n = st.Read(data, read, data.Length - read); if (n <= 0) break; read += n; }
-                    }
-                    IntPtr mem = Marshal.AllocCoTaskMem(data.Length);
-                    Marshal.Copy(data, 0, mem, data.Length);
-                    pfc[i].AddMemoryFont(mem, data.Length);
-                    if (windows)
-                    {
-                        uint count = 0;
-                        if (AddFontMemResourceEx(mem, (uint)data.Length, IntPtr.Zero, ref count) == IntPtr.Zero) return;
-                    }
-                }
-                if (pfc[0].Families.Length == 0 || pfc[1].Families.Length == 0) return;
-                Medium = pfc[0].Families[0];
-                Bold = pfc[1].Families[0];
-            }
-            catch { Medium = Bold = null; }
-        }
+        public static FontFamily Medium => Fonts.Family(Fonts.SansMedium);
+        public static FontFamily Bold => Fonts.Family(Fonts.Sans);
 
         public static Font Make(FontFamily f, float size, bool bold)
         {
@@ -403,6 +377,7 @@ namespace Pour
         public DarkRenderer() : base(new DarkColors()) { RoundedEdges = false; }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
+            Theme.Crisp(e.Graphics);
             e.TextColor = e.Item.Enabled ? Theme.Text : Theme.Dim;
             base.OnRenderItemText(e);
         }
@@ -413,9 +388,9 @@ namespace Pour
         }
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
-            using (var f = new Font(Theme.IconFont, 9f))
-                TextRenderer.DrawText(e.Graphics, "\uE73E", f, e.ImageRectangle, Theme.AccentText,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            Theme.Crisp(e.Graphics);
+            TextRenderer.DrawText(e.Graphics, "\uE73E", Theme.Icon(9f, Fonts.PrimaryScale()), e.ImageRectangle, Theme.AccentText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
 }
