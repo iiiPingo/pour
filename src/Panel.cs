@@ -318,7 +318,7 @@ namespace Pour
         int ExpandedNavW => S(ExpandedNavDp);
         int TargetNavW => app.S.OsuMode ? (app.S.NavExpanded ? ExpandedNavW : CollapsedNavW) : 0;
         int NavW => app.S.OsuMode ? (navAnimating ? (int)Math.Round(navWCurrent) : TargetNavW) : 0;
-        int ContentW => app.S.OsuMode ? S(432) : S(412);
+        int ContentW => app.S.OsuMode ? S(BsOn ? 448 : 432) : S(412);       // a little wider for a fourth osu! tab
         int W => NavW + ContentW;
         int Pad => S(16);
         int CX => NavW + Pad;
@@ -326,12 +326,12 @@ namespace Pour
         int ListTop => S(242);
         int RowH => S(62);
         int FooterH => S(36);
-        int SettingsH => S(578);
+        int SettingsH => S(app.S.OsuMode ? 620 : 578);      // osu! Mode adds the BeatSnap add-on row
         int OsuH => S(626);
         int VisibleRows => Math.Max(1, Math.Min(MaxRows, app.Dl.Jobs.Count));
         int ListH => app.Dl.Jobs.Count == 0 ? S(92) : VisibleRows * RowH;
 
-        bool OsuDownloadView => activePage == NavPage.Osu && app.S.OsuView != "render" && app.S.OsuView != "convert";
+        bool OsuDownloadView => activePage == NavPage.Osu && !OsuRenderView && !OsuConvertView && !OsuBeatSnapView;
         bool OsuRenderView => activePage == NavPage.Osu && app.S.OsuView == "render";
 
         Rectangle UrlField => new Rectangle(CX, S(58), CW, S(42));
@@ -440,6 +440,8 @@ namespace Pour
                 try
                 {
                     if (rowDragActive) { e.Effect = DragDropEffects.None; return; }
+                    if (OsuBeatSnapView && e.Data.GetDataPresent(DataFormats.FileDrop) && BsDroppable(e.Data.GetData(DataFormats.FileDrop) as string[]) != null)
+                    { e.Effect = DragDropEffects.Copy; return; }
                     if (OsuConvertView && e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         e.Effect = CvDroppable(e.Data.GetData(DataFormats.FileDrop) as string[]).Count > 0 ? DragDropEffects.Copy : DragDropEffects.None;
@@ -463,6 +465,11 @@ namespace Pour
                 try
                 {
                     if (rowDragActive) return;
+                    if (OsuBeatSnapView && e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        string map = BsDroppable(e.Data.GetData(DataFormats.FileDrop) as string[]);
+                        if (map != null) { BsOpen(map); return; }
+                    }
                     if (OsuConvertView && e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         CvDrop(e.Data.GetData(DataFormats.FileDrop) as string[]);
@@ -609,7 +616,7 @@ namespace Pour
                 clipFrom.BackColor = clipTo.BackColor = Theme.Card;
                 clipFrom.ForeColor = clipTo.ForeColor = Theme.Text;
                 if (IsHandleCreated) Theme.ApplyWindowChrome(Handle);
-                if (!app.S.OsuMode && activePage == NavPage.Osu) activePage = NavPage.Settings;
+                if (!app.S.OsuMode) { activePage = activePage == NavPage.Osu ? NavPage.Settings : activePage; StopBeatSnap(); }
                 Relayout();
                 SyncOsuPoll();
                 Invalidate();
@@ -809,8 +816,10 @@ namespace Pour
         {
             if (next == NavPage.Osu && !app.S.OsuMode) next = NavPage.Downloads;
             activePage = next;
+            bsAskRemove = false;
             if (next == NavPage.Settings)
             {
+                BsAddon.Recheck();
                 startWithWindows = Settings.StartWithWindows;
                 app.UpdateNote = "";
             }
@@ -819,10 +828,12 @@ namespace Pour
                 SyncMadeDir();
                 if (OsuDownloadView) RefreshInstalls();
                 else if (OsuConvertView) CvShown();
+                else if (OsuBeatSnapView) BsShown();
                 else if (!osuScannedOnce) ScanLatestReplay();
                 else PollLatestReplay();
             }
             if (!OsuConvertView) CvLeft();
+            if (!OsuBeatSnapView) BsLeft();
             hover = pressed = null;
             urlError = false;
             Relayout();
@@ -834,7 +845,13 @@ namespace Pour
 
         void ShowOsuView(string view)
         {
-            if (app.S.OsuView != view) { app.S.OsuView = view; app.S.Save(); }
+            if (app.S.OsuView != view)
+            {
+                // Convert and BeatSnap share one scroll position
+                if (view == "beatsnap" || app.S.OsuView == "beatsnap") { cvScrollPx = cvScrollGoal = 0; cvContentH = 0; }
+                app.S.OsuView = view;
+                app.S.Save();
+            }
             SwitchPage(NavPage.Osu);
         }
 
@@ -884,12 +901,14 @@ namespace Pour
                 if (activePage == NavPage.Settings) { activePage = NavPage.Downloads; SyncInputs(); }
                 if (activeTip != null) { activeTip = null; try { tip.SetToolTip(this, ""); } catch { } }
                 CvHidden();         // sounds and the skin scan stop; a running conversion carries on
+                BsLeft();           // BeatSnap stops altogether
             }
             else if (activePage == NavPage.Osu && app.S.OsuMode)
             {
                 PollLatestReplay();
                 if (OsuDownloadView) RefreshInstalls();
                 else if (OsuConvertView) CvShown();
+                else if (OsuBeatSnapView) BsShown();
             }
             SyncOsuPoll();
         }
@@ -1989,16 +2008,22 @@ namespace Pour
             AddHit(r, key, toggle, null, tipText);
         }
 
+        static readonly string[] OsuViews = { "download", "render", "convert", "beatsnap" };
+
         void PaintOsu(Graphics g)
         {
-            Segmented(g, new Rectangle(CX, S(11), S(264), S(34)), new[] { "Download", "Render", "Convert" },
-                OsuRenderView ? 1 : OsuConvertView ? 2 : 0, "osuview", i => ShowOsuView(i == 1 ? "render" : i == 2 ? "convert" : "download"));
+            bool bs = BsOn;     // the BeatSnap tab is only there once the add-on is installed and on
+            Segmented(g, new Rectangle(CX, S(11), S(bs ? 304 : 264), S(34)),
+                bs ? new[] { "Download", "Render", "Convert", "BeatSnap" } : new[] { "Download", "Render", "Convert" },
+                OsuRenderView ? 1 : OsuConvertView ? 2 : OsuBeatSnapView ? 3 : 0, "osuview", i => ShowOsuView(OsuViews[i]),
+                bs ? new[] { 1.13f, 0.86f, 0.93f, 1.08f } : null);      // by the length of the names
             if (OsuRenderView) IconButton(g, GRetry, HeaderSlot(2), "osurefresh", ScanLatestReplay, fIconSmall, tipText: "Refresh latest replay");
             else if (OsuConvertView) IconButton(g, GRetry, HeaderSlot(2), "cvrefresh", CvShown, fIconSmall, tipText: "Refresh skins");
             PinButton(g, HeaderSlot(1));
             IconButton(g, GCancel, HeaderSlot(0), "hide", Dismiss, fIconSmall, tipText: "Hide");
             if (OsuRenderView) PaintOsuRender(g);
             else if (OsuConvertView) PaintConvert(g);
+            else if (OsuBeatSnapView) PaintBeatSnap(g);
             else PaintOsuDownload(g);
         }
 
@@ -2590,7 +2615,7 @@ namespace Pour
 
             // Appearance
             Section(g, "APPEARANCE", y);
-            var c = Card(g, y + S(18), 2, rh);
+            var c = Card(g, y + S(18), st.OsuMode ? 3 : 2, rh);
             var themeRow = new Rectangle(c.X, c.Y, c.Width, rh);
             RowText(g, themeRow, "Theme", "Dark, pure black OLED, or Light", S(174));
             Segmented(g, new Rectangle(themeRow.Right - S(172), themeRow.Y + S(5), S(160), S(32)),
@@ -2604,6 +2629,7 @@ namespace Pour
                     st.Save();
                     app.RefreshAppearance();
                 });
+            if (st.OsuMode) PaintBsAddonRow(g, new Rectangle(c.X, c.Y + rh * 2, c.Width, rh));
 
             // Save to
             y = c.Bottom + S(7);
@@ -2744,6 +2770,10 @@ namespace Pour
                 {
                     CvStartSlide(h.Key, e.X);
                 }
+                else if (e.Button == MouseButtons.Left && h != null && h.Key.StartsWith("bs:"))
+                {
+                    BsStartSlide(h.Key, e.X);
+                }
                 else if (e.Button == MouseButtons.Left && h != null && (h.Key == "osudim" || h.Key == "osuvol"))
                 {
                     sliderDragKey = h.Key;
@@ -2789,11 +2819,12 @@ namespace Pour
                 }
                 if (sliderDragKey != null)
                 {
+                    bool beatSnap = sliderDragKey.StartsWith("bs:");
                     sliderDragKey = null;
                     sliderDragSet = null;
                     Capture = false;
                     pressed = null;
-                    app.S.Save();
+                    if (beatSnap) BsPersist(); else app.S.Save();
                     Invalidate();
                     return;
                 }
@@ -2824,6 +2855,7 @@ namespace Pour
                 try { scrollAnim?.Dispose(); } catch { }
                 try { osuPoll?.Stop(); osuPoll?.Dispose(); } catch { }
                 try { StopConvert(); CvDisposeThumbs(); } catch { }
+                try { StopBeatSnap(); bsStarTimer?.Dispose(); bsBg?.Dispose(); } catch { }
             }
             base.Dispose(disposing);
         }
@@ -2841,7 +2873,7 @@ namespace Pour
                 if (Math.Abs(d) < 0.6f) scrollPx = scrollGoal;
                 else { scrollPx += d * 0.3f; more = true; }
             }
-            else if (OsuConvertView)
+            else if (OsuConvertView || OsuBeatSnapView)
             {
                 float d = cvScrollGoal - cvScrollPx;
                 if (Math.Abs(d) < 0.6f) cvScrollPx = cvScrollGoal;
@@ -2876,7 +2908,8 @@ namespace Pour
                 app.S.Save();
                 Invalidate();
             }
-            else if (OsuConvertView)
+            else if (OsuBeatSnapView && BsWheel(e.Delta)) Invalidate();
+            else if (OsuConvertView || OsuBeatSnapView)
             {
                 cvScrollGoal = Math.Max(0, Math.Min(CvMaxScroll, cvScrollGoal - e.Delta * S(56) / 120f));
                 if (!scrollAnim.Enabled) scrollAnim.Start();

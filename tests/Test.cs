@@ -25,7 +25,8 @@ namespace Pour
             string dir = args.Length > 0 ? args[0] : ".";
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
             CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
-            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); }
+            BsRedirect(Path.Combine(Path.GetFullPath(dir), "beatsnap-data"));    // never the real BeatSnap folder or presets
+            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); BeatSnapTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());

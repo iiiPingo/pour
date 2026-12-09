@@ -77,7 +77,8 @@ namespace Pour
         public bool OsuStoryboard = false;
         public bool OsuCleanPlay = false;
         public int OsuVolume = 80;
-        public string OsuView = "download";  // download | render | convert
+        public string OsuView = "download";  // download | render | convert | beatsnap
+        public bool BeatSnap;                // the optional BeatSnap add-on inside osu! Mode, once installed
         public bool CvInPlace = false;       // Convert: change the skin itself (backed up first) instead of making a copy
         public bool CvStable = true;         // Convert output: osu! stable Skins folder
         public bool CvOsk = false;           // Convert output: .osk file
@@ -135,7 +136,8 @@ namespace Pour
                         case "osustoryboard": s.OsuStoryboard = v == "1"; break;
                         case "osucleanplay": s.OsuCleanPlay = v == "1"; break;
                         case "osuvolume": if (int.TryParse(v, out int vol)) s.OsuVolume = Math.Max(0, Math.Min(100, vol)); break;
-                        case "osuview": if (v == "download" || v == "render" || v == "convert") s.OsuView = v; break;
+                        case "osuview": if (v == "download" || v == "render" || v == "convert" || v == "beatsnap") s.OsuView = v; break;
+                        case "beatsnap": s.BeatSnap = v == "1"; break;
                         case "cvmode": s.CvInPlace = v == "inplace"; break;
                         case "cvstable": s.CvStable = v != "0"; break;
                         case "cvosk": s.CvOsk = v == "1"; break;
@@ -175,7 +177,7 @@ namespace Pour
                     "osudim=" + OsuDim, "osupp=" + B(OsuPp), "osuhiterror=" + B(OsuHitError),
                     "osustoryboard=" + B(OsuStoryboard), "osucleanplay=" + B(OsuCleanPlay), "osuvolume=" + OsuVolume,
                     "osuview=" + OsuView, "osutarget=" + OsuTarget, "osumapvideo=" + B(OsuMapVideo), "osulazerapp=" + OsuLazerApp, "osulaunch=" + B(OsuLaunch),
-                    "keepontop=" + B(KeepOnTop),
+                    "keepontop=" + B(KeepOnTop), "beatsnap=" + B(BeatSnap),
                     "cvmode=" + (CvInPlace ? "inplace" : "copy"), "cvstable=" + B(CvStable), "cvosk=" + B(CvOsk)
                 }), Encoding.UTF8);
             }

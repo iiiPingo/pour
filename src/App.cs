@@ -539,6 +539,7 @@ namespace Pour
         {
             Dl.KillAll();
             Panel?.StopConvert();
+            Panel?.StopBeatSnap();
             OsuEngine.KillSyncAndCleanup();
             if (tray != null) tray.Visible = false;
             msg?.Dispose();
