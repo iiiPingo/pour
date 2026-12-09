@@ -111,6 +111,9 @@ namespace Pour
         public string UpdateNote = "";
         public double OsuProgress = -1;
 
+        // osu! Mode counts only when its module is installed: a saved "on" without it changes nothing
+        public bool OsuOn => S.OsuMode && OsuHost.Module != null;
+
         readonly NotifyIcon tray;
         readonly ContextMenuStrip menu;
         readonly MsgWindow msg;
@@ -132,7 +135,7 @@ namespace Pour
         {
             S = settings;
             Theme.SetMode(S.ThemeMode);
-            Theme.SetAccent(S.OsuMode ? Theme.OsuPink : S.AccentColor);
+            Theme.SetAccent(OsuOn ? Theme.OsuPink : S.AccentColor);
             Dl = new Downloader(S);
             Panel = new PourPanel(this);
         }
@@ -140,11 +143,12 @@ namespace Pour
         public App(bool startHidden)
         {
             S = Settings.Load();
+            OsuHost.TryLoad(out _);
             if (S.FirstRun) { Settings.StartWithWindows = true; S.Save(); }
             else Settings.RepairRunPath();
 
             Theme.SetMode(S.ThemeMode);
-            Theme.SetAccent(S.OsuMode ? Theme.OsuPink : S.AccentColor);
+            Theme.SetAccent(OsuOn ? Theme.OsuPink : S.AccentColor);
             Dl = new Downloader(S);
             Panel = new PourPanel(this);
             menu = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = Theme.Ui(9.5f), ShowImageMargin = false };
@@ -181,10 +185,13 @@ namespace Pour
             if (!startHidden) Panel.ShowNearTray();
         }
 
+        // Settings > osu! Mode > Download: fetch the module, load it, bring the osu! page in without a restart
+        public void InstallOsuModule() => OsuHost.Install(() => { Panel.AttachOsu(); RefreshAppearance(); });
+
         public void RefreshAppearance()
         {
             Theme.SetMode(S.ThemeMode);
-            Theme.SetAccent(S.OsuMode ? Theme.OsuPink : S.AccentColor);
+            Theme.SetAccent(OsuOn ? Theme.OsuPink : S.AccentColor);
             Panel.ApplyAppearance();
             if (tray != null) UpdateTray(true);
         }
@@ -193,7 +200,8 @@ namespace Pour
         async Task SetupAsync()
         {
             StatusIsError = false;
-            _ = Task.Run(() => { OsuGet.CleanTemp(); OsuSkinArchive.CleanTemp(); });
+            var osuModule = OsuHost.Module;
+            if (osuModule != null) _ = Task.Run(() => osuModule.CleanTemp());
             try
             {
                 if (!Tools.Ready || !File.Exists(Tools.YtDlp)) SetStatus("Setting up…");
@@ -231,7 +239,7 @@ namespace Pour
             if (tray == null) return;
             var running = Dl.Jobs.Where(j => j.State == JobState.Running).ToList();
             bool flashing = DateTime.Now < flashUntil;
-            bool osuBusy = OsuEngine.IsBusy;
+            bool osuBusy = OsuHost.Module?.Busy ?? false;
             double converting = Panel?.ConvertProgress ?? -1;
             double prog = running.Count > 0 ? running.Average(j => j.Phase == "Finishing" ? 1 : Math.Max(0, j.Progress))
                 : osuBusy ? (OsuProgress >= 0 ? OsuProgress : 0.05)
@@ -289,7 +297,7 @@ namespace Pour
             flashError = !ok;
             UpdateTray(true);
             if (Panel.Visible || (ok && suppressBalloon)) return;
-            if (ok) Balloon("Rendered replay", title, ToolTipIcon.None, () => ShowFileInFolder(pathOrError, OsuPaths.OsuOutputDir(S.Folder)));
+            if (ok) Balloon("Rendered replay", title, ToolTipIcon.None, () => ShowFileInFolder(pathOrError, OsuHost.OutputDir(S.Folder)));
             else Balloon("Couldn't render replay", pathOrError ?? title, ToolTipIcon.Warning, ShowPanel);
         }
 
@@ -344,13 +352,15 @@ namespace Pour
             delivering = true;
             try
             {
-                var sent = await Task.Run(() => OsuGet.DeliverWaiting());
+                var module = OsuHost.Module;
+                if (module == null) { osuWait.Stop(); return; }
+                var sent = await Task.Run(() => module.DeliverWaiting());
                 if (sent.Count > 0)
                 {
                     Dl.Delivered(sent);
                     if (!Panel.Visible) Balloon(sent[0].Note, sent.Count == 1 ? "1 download" : sent.Count + " downloads", ToolTipIcon.None, ShowPanel);
                 }
-                if (OsuGet.Waiting().Count == 0) osuWait.Stop();
+                if (module.WaitingCount == 0) osuWait.Stop();
             }
             catch (Exception ex) { Log.Crash(ex); }
             finally { delivering = false; }
@@ -358,8 +368,8 @@ namespace Pour
 
         public void OpenLazer()
         {
-            var options = OsuGetOptions.From(S);
-            Task.Run(() => { try { OsuGet.OpenLazer(options); } catch (Exception ex) { Log.Crash(ex); } });
+            var module = OsuHost.Module;
+            if (module != null) Task.Run(() => { try { module.OpenLazer(S); } catch (Exception ex) { Log.Crash(ex); } });
         }
 
         // ------------------------------------------------------------ clipboard + hotkey
@@ -386,7 +396,7 @@ namespace Pour
             if (urls.All(Dl.HasActive)) return;
             string what = urls.Count == 1 ? "Click to pour it" : "Click to pour all " + urls.Count;
             string how = " as " + S.FormatLabel(S.Mp3, S.Quality) + ".";
-            if (urls.All(u => OsuLink.Parse(u).Kind != OsuKind.None)) { what = "Click to add " + (urls.Count == 1 ? "it" : "all " + urls.Count) + " to osu!"; how = "."; }
+            if (urls.All(OsuHost.IsOsuLink)) { what = "Click to add " + (urls.Count == 1 ? "it" : "all " + urls.Count) + " to osu!"; how = "."; }
             Balloon("Link copied", what + how, ToolTipIcon.None, () =>
             {
                 foreach (var u in urls) Dl.Add(u);
@@ -399,8 +409,8 @@ namespace Pour
             if (urls.Count == 0) { ShowPanel(); return; }
             var jobs = urls.Select(u => Dl.Add(u)).Where(j => j != null).ToList();
             int added = jobs.Count;
-            if (added > 0 && jobs.All(j => j.Osu != null && j.Osu.Kind == OsuKind.Browser)) return;    // its own notification is already up
-            string label = urls.All(u => OsuLink.Parse(u).Kind != OsuKind.None) ? "osu!" : S.FormatLabel(S.Mp3, S.Quality);
+            if (added > 0 && jobs.All(j => j.Osu != null && j.Osu.IsBrowser)) return;    // its own notification is already up
+            string label = urls.All(OsuHost.IsOsuLink) ? "osu!" : S.FormatLabel(S.Mp3, S.Quality);
             if (!Panel.Visible)
                 Balloon(added > 0 ? "Pouring" : "Already pouring", (added == 1 ? Fmt.ShortUrl(urls[0]) : added + " links") + " · " + label, ToolTipIcon.None, ShowPanel);
         }
@@ -415,7 +425,7 @@ namespace Pour
         {
             try
             {
-                string dir = OsuPaths.OsuOutputDir(S.Folder);
+                string dir = OsuHost.OutputDir(S.Folder);
                 Directory.CreateDirectory(dir);
                 Process.Start("explorer.exe", "\"" + dir + "\"");
             }
@@ -533,7 +543,7 @@ namespace Pour
         {
             // also covers first-time setup and an update that's already running
             if (!Dl.ToolsReady || !File.Exists(Tools.YtDlp)) { Say("Busy, try again in a moment"); return; }
-            if (Dl.Jobs.Any(j => j.State == JobState.Running) || OsuEngine.IsBusy) { Say("Wait for active work to finish"); return; }
+            if (Dl.Jobs.Any(j => j.State == JobState.Running) || (OsuHost.Module?.Busy ?? false)) { Say("Wait for active work to finish"); return; }
             bool wasReady = Dl.ToolsReady;
             Dl.ToolsReady = false;
             UpdateNote = "Updating…";
@@ -558,7 +568,7 @@ namespace Pour
         {
             Dl.KillAll();
             Panel?.StopConvert();
-            OsuEngine.KillSyncAndCleanup();
+            OsuHost.Module?.Shutdown();
             if (tray != null) tray.Visible = false;
             msg?.Dispose();
             ExitThread();
@@ -619,7 +629,7 @@ namespace Pour
             if (j.Active) m.Items.Add(Item("Cancel", () => Dl.Cancel(j)));
             else
             {
-                if (j.Osu == null || j.Osu.Kind != OsuKind.Browser) m.Items.Add(Item(j.State == JobState.Done ? "Download again" : "Retry", () => Dl.Retry(j)));
+                if (j.Osu == null || !j.Osu.IsBrowser) m.Items.Add(Item(j.State == JobState.Done ? "Download again" : "Retry", () => Dl.Retry(j)));
                 m.Items.Add(Item(j.Waiting ? "Don't import" : "Remove from list", () => Dl.Remove(j)));
             }
             Panel.SuppressHide = true;

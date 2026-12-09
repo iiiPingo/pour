@@ -2,6 +2,7 @@ Pour - video & audio downloader for your tray
 =============================================
 
 NEW IN 1.12.0
+- osu! Mode is now an optional download. Pour.exe is much smaller without it. In Settings, osu! Mode has a Download button (about 2.4 MB, with progress and a retry if it fails); when it has finished the button turns into the usual switch and osu! Mode works at once, without restarting. Everything osu!, the pink theme, Download, Render, Convert and BeatSnap, is in that download. If you had osu! Mode on, click Download once. It comes from this release (Pour-osu-mode-1.12.0.zip) and always matches your version of Pour.
 - New BeatSnap tab on the osu! page (osu! Mode on), next to Download, Render and Convert. Make a practice difficulty of any map: change the rate or BPM, HP, CS, AR and OD, then Create map. Pour writes the new .osu and a matching mp3 (made with Pour's own ffmpeg) and never changes the original.
 - Lock any value to keep it for every map, let AR and OD follow the rate, use Hard Rock circle size, remove spinners, change the pitch with the speed, or use high-quality mp3. Four presets keep your favourite settings. A live star rating shows for osu!standard maps.
 - BeatSnap follows osu! song select by itself, for osu!lazer and osu! stable. A pill under the tabs shows Lazer, Stable or Waiting. Click a map in the game and it appears. Browse, or drop a .osu, .osz or map folder, still works. A drop-arrow lists the map's difficulties from easiest to hardest.

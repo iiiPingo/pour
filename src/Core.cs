@@ -487,7 +487,7 @@ namespace Pour
         public bool CancelRequested, RemoveAfter;
         public bool OpenWhenDone;        // "Pour & open" on one link
         public int OpenGroup;            // "Pour & open" on several links: the folder opens once when all are finished
-        public OsuLink Osu;              // set for osu! beatmap and skin links: no yt-dlp involved
+        public IOsuLink Osu;             // set for osu! beatmap and skin links: no yt-dlp involved
         public CancellationTokenSource Cts;
         public string Note;              // osu!: where it went
         public string HeldPath;          // osu!: downloaded, waiting for the game to be opened
@@ -495,8 +495,8 @@ namespace Pour
         public bool Finished => !Active && !Waiting;
 
         public bool IsOsu => Osu != null;
-        public bool NeedsBrowser => Osu != null && (Osu.Kind == OsuKind.Browser || (Osu.Kind == OsuKind.Skin && State == JobState.Failed));
-        public string OsuLabel => Osu == null ? null : Osu.Kind == OsuKind.Map ? "osu! beatmap" : "osu! skin";
+        public bool NeedsBrowser => Osu != null && (Osu.IsBrowser || (Osu.IsSkin && State == JobState.Failed));
+        public string OsuLabel => Osu == null ? null : Osu.IsMap ? "osu! beatmap" : "osu! skin";
 
         // a playlist result opens its folder; a single video or song opens itself
         public bool OpensFolder => FilesDone > 1 || (Playlist && Count > 1);
@@ -551,8 +551,8 @@ namespace Pour
         readonly Settings s;
         public bool ToolsReady;
         // swapped out by the tests, which never go online
-        internal Func<OsuLink, OsuGetOptions, Action<string, double>, Action<string>, CancellationToken, Task<OsuGetResult>> RunOsu =
-            (link, options, progress, title, ct) => OsuGet.RunAsync(link, options, progress, title, ct);
+        internal Func<IOsuLink, Settings, Action<string, double>, Action<string>, CancellationToken, Task<OsuRunResult>> RunOsu =
+            (link, settings, progress, title, ct) => OsuHost.Module.RunAsync(link, settings, progress, title, ct);
 
         public Downloader(Settings settings)
         {
@@ -567,8 +567,8 @@ namespace Pour
 
         public Job Add(string url, bool openWhenDone = false, int openGroup = 0)
         {
-            var osu = OsuLink.Parse(url);
-            if (osu.Kind != OsuKind.None) return AddOsuJob(osu);
+            var osu = OsuHost.Module?.ParseLink(url, false);
+            if (osu != null) return AddOsuJob(osu);
             var running = Jobs.FirstOrDefault(x => x.Active && x.Url == url);
             if (running != null)
             {
@@ -591,19 +591,19 @@ namespace Pour
         // from the osu! Download view: anything that isn't a map is meant to be a skin
         public Job AddOsu(string url)
         {
-            var osu = OsuLink.Parse(url, true);
-            return osu.Kind == OsuKind.None ? null : AddOsuJob(osu);
+            var osu = OsuHost.Module?.ParseLink(url, true);
+            return osu == null ? null : AddOsuJob(osu);
         }
 
-        Job AddOsuJob(OsuLink osu)
+        Job AddOsuJob(IOsuLink osu)
         {
             if (HasActive(osu.Url) || Jobs.Any(x => x.Waiting && x.Url == osu.Url)) return null;
             var j = new Job { Url = osu.Url, Osu = osu };
             Jobs.Insert(0, j);
-            if (osu.Kind == OsuKind.Browser)
+            if (osu.IsBrowser)
             {
                 // nothing to download: the row only offers the browser
-                string name = OsuLink.BrowserHostName(osu.Host);
+                string name = osu.BrowserName;
                 j.State = JobState.Failed;
                 j.Error = name != null ? name + " links have to be downloaded in the browser" : "This site has to be downloaded in the browser";
                 Raise();
@@ -661,7 +661,7 @@ namespace Pour
 
         public void Retry(Job j)
         {
-            if (j.Active || (j.Osu != null && j.Osu.Kind == OsuKind.Browser)) return;
+            if (j.Active || (j.Osu != null && j.Osu.IsBrowser)) return;
             DropHeld(j);
             j.State = JobState.Queued; j.Error = null; j.Progress = 0; j.Phase = ""; j.CancelRequested = false;
             j.Speed = j.Eta = double.NaN;
@@ -685,26 +685,16 @@ namespace Pour
         static void DropHeld(Job j)
         {
             if (j.HeldPath == null) return;
-            OsuGet.Discard(j.HeldPath);
+            OsuHost.Module?.Discard(j.HeldPath);
             j.HeldPath = null;
         }
 
         // files still waiting from last time get their rows back
         public void RestoreWaiting()
         {
-            foreach (var held in OsuGet.Waiting())
-            {
-                if (Jobs.Any(j => j.HeldPath == held)) continue;
-                string url = OsuGet.LinkOf(held);
-                bool skin = held.EndsWith(".osk", StringComparison.OrdinalIgnoreCase);
-                var link = OsuLink.Parse(url, skin);
-                if (link.Kind == OsuKind.None || link.Kind == OsuKind.Browser) link = new OsuLink { Kind = skin ? OsuKind.Skin : OsuKind.Map, Url = url };
-                Jobs.Add(new Job
-                {
-                    Url = url, Osu = link, State = JobState.Done, Progress = 1, HeldPath = held, Note = "Waiting for you to open osu!",
-                    Title = skin ? Path.GetFileNameWithoutExtension(held) : Regex.Replace(OsuGet.TitleFromFileName(held, link.SetId) ?? Path.GetFileNameWithoutExtension(held), @"^\d+\s+", "")
-                });
-            }
+            if (OsuHost.Module == null) return;
+            foreach (var held in OsuHost.Module.HeldJobs())
+                if (!Jobs.Any(j => j.HeldPath == held.HeldPath)) Jobs.Add(held);
             Raise();
         }
 
@@ -850,15 +840,14 @@ namespace Pour
         {
             j.Note = null;
             var cts = j.Cts = new CancellationTokenSource();
-            var options = OsuGetOptions.From(s);
             var link = j.Osu;
             Task.Run(async () =>
             {
-                OsuGetResult result = null;
+                OsuRunResult result = null;
                 string error = null;
                 try
                 {
-                    result = await RunOsu(link, options,
+                    result = await RunOsu(link, s,
                         (phase, p) => Post(() => { if (j.Cts == cts && j.State == JobState.Running) { j.Phase = phase; j.Progress = p; Raise(); } }),
                         title => Post(() => { j.Title = title; Raise(); }),
                         cts.Token).ConfigureAwait(false);

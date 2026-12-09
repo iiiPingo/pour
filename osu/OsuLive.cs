@@ -30,7 +30,7 @@ namespace Pour
     enum BsLink { Waiting, Stable, Lazer, LazerStarting, LazerNoTosu, StableError, LazerNeedsHelper }
     enum BsLazerPlan { NeedsHelper, Start, Wait }
 
-    // the two memory reader assemblies are inside Pour.exe (resources "lib.<name>.dll"); this loads them when first needed
+    // the memory reader and Realm assemblies are inside Pour.Osu.dll (resources "lib.<name>.dll"); this loads them when first needed
     static class BsLibs
     {
         static bool installed, realmInstalled;

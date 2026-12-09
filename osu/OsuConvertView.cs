@@ -16,7 +16,7 @@ namespace Pour
     enum CvTab { Mix, Presets, Backups }
 
     // the Convert tab of the osu! page: Mix | Presets | Backups
-    partial class PourPanel
+    sealed partial class OsuUi
     {
         const string GMore = "";
 
@@ -938,7 +938,7 @@ namespace Pour
             var pop = new DropdownPopup(items, selected, width, PointToScreen(new Point(anchor.Right - width, anchor.Bottom + S(4))), s,
                 i => { try { pick(i); } catch (Exception ex) { Log.Crash(ex); } },
                 () => { SuppressHide = false; if (Visible) Activate(); });
-            pop.Show(this);
+            pop.Show(p);
         }
 
         void CvPicker(Rectangle anchor, bool multi, IEnumerable<SkinEntry> selected, Action<List<SkinEntry>> set, Action<List<SkinEntry>> add)
@@ -952,7 +952,7 @@ namespace Pour
                 () => { if (cvPopup == pop) cvPopup = null; SuppressHide = false; if (Visible) Activate(); })
             { Scanning = cvScanning };
             cvPopup = pop;
-            pop.Show(this);
+            pop.Show(p);
         }
 
         void CvPickTargets(Rectangle anchor) => CvPicker(anchor, true, cvTargets, list => cvTargets = list, CvAddTargets);
@@ -973,7 +973,7 @@ namespace Pour
                 using (var d = new OpenFileDialog { Title = "Pick an osu! skin", Filter = "osu! skin (*.osk;*.zip)|*.osk;*.zip", Multiselect = multi, CheckFileExists = true })
                 {
                     if (cvStableDir != null) d.InitialDirectory = cvStableDir;
-                    var res = WhilePicking(() => d.ShowDialog(this));
+                    var res = WhilePicking(() => d.ShowDialog(p));
                     Activate();
                     if (res == DialogResult.OK) CvAddPaths(d.FileNames.ToList(), add);
                 }
@@ -988,7 +988,7 @@ namespace Pour
                 using (var d = new FolderBrowserDialog { Description = "Pick one osu! skin folder", ShowNewFolderButton = false })
                 {
                     if (cvStableDir != null) d.SelectedPath = cvStableDir;
-                    var res = WhilePicking(() => d.ShowDialog(this));
+                    var res = WhilePicking(() => d.ShowDialog(p));
                     Activate();
                     if (res != DialogResult.OK) return;
                     if (CvLooksLikeSkin(d.SelectedPath)) CvAddPaths(new List<string> { d.SelectedPath }, add);
@@ -1123,7 +1123,7 @@ namespace Pour
                 clear == null ? (Action)null : () => { try { clear(); } catch (Exception ex) { Log.Crash(ex); } },
                 () => { if (cvPopup == pop) cvPopup = null; SuppressHide = false; if (Visible) Activate(); });
             cvPopup = pop;
-            pop.Show(this);
+            pop.Show(p);
         }
 
         // ------------------------------------------------------------ Presets

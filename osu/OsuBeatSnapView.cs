@@ -15,7 +15,7 @@ using Timer = System.Windows.Forms.Timer;
 namespace Pour
 {
     // the BeatSnap tab of the osu! page: pick a map, change its speed and difficulty, make the new difficulty
-    partial class PourPanel
+    sealed partial class OsuUi
     {
         const string GOpenLink = "", GLock = "", GUnlock = "";
 
@@ -280,7 +280,7 @@ namespace Pour
                 {
                     string songs = BsSongs;
                     if (songs != null) d.InitialDirectory = songs;
-                    var res = WhilePicking(() => d.ShowDialog(this));
+                    var res = WhilePicking(() => d.ShowDialog(p));
                     Activate();
                     if (res == DialogResult.OK) BsOpen(d.FileName);
                 }
@@ -296,7 +296,7 @@ namespace Pour
                 {
                     string songs = BsSongs;
                     if (songs != null) d.SelectedPath = songs;
-                    var res = WhilePicking(() => d.ShowDialog(this));
+                    var res = WhilePicking(() => d.ShowDialog(p));
                     Activate();
                     if (res == DialogResult.OK) BsOpen(d.SelectedPath);
                 }
