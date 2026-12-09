@@ -1,6 +1,12 @@
 Pour - video & audio downloader for your tray
 =============================================
 
+NEW IN 1.12.0
+- New optional BeatSnap add-on for osu! Mode: make a practice version of a map with a different speed, HP, CS, AR or OD.
+- It is not installed unless you want it. Switch on osu! Mode, then click Install next to BeatSnap in Settings (about 0.5 MB). You can switch it off or uninstall it there.
+- It follows the song you pick in osu! stable. For lazer, export the map and drop it on the BeatSnap tab.
+- This is the first version of BeatSnap, so treat it as a beta. Thanks to ISdook for making it.
+
 NEW IN 1.11.0
 - New Copy button on finished downloads (next to Play, Open folder and Remove): copies the video, audio, GIF or playlist files right to your clipboard so you can paste them straight into Discord, WhatsApp or Explorer.
 - Drag any finished download straight out of Pour into Discord, Explorer or another app without closing Pour.

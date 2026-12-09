@@ -9,7 +9,7 @@
 - Queue with 1 to 4 downloads at once. Playlists get their own folder.
 - Sets up yt-dlp and ffmpeg on first run and keeps yt-dlp updated.
 - Paste an osu! map or skin link to import it into lazer or stable. Optional osu! Mode renders your latest replay to MP4.
-- osu! Mode also mixes skins: swap hitsounds, cursor or interface between them, save presets and apply tweaks.
+- osu! Mode also mixes skins: swap hitsounds, cursor or interface between them, save presets and apply tweaks. An optional BeatSnap add-on makes practice versions of maps.
 - Dark, OLED and Light themes.
 
 ## Install
@@ -30,6 +30,8 @@ On Linux it builds against Mono (`mono-devel`).
 
 ## Third-party
 - [Lexend](https://fonts.google.com/specimen/Lexend) and [Noto Sans Arabic](https://fonts.google.com/noto/specimen/Noto+Sans+Arabic), SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
+- BeatSnap is by [ISdook](https://github.com/ISdook/osu-beatsnap), based on [osu-trainer](https://github.com/FunOrange/osu-trainer) by FunOrange (both MIT).
+- Installing BeatSnap downloads [ProcessMemoryDataFinder and OsuMemoryDataProvider](https://github.com/Piotrekol/ProcessMemoryDataFinder) (GPL-3.0) and [oppai-ng](https://github.com/Francesco149/oppai-ng) (public domain). They are not bundled.
 
 ## License
 PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`.
