@@ -164,7 +164,7 @@ namespace Pour
                     // the module becomes visible to the rest of Pour on the UI thread, right before the panel picks it up
                     if (ui != null) ui.Post(_ => Finish(done), null); else Finish(done);
                 }
-                catch (OperationCanceledException) { Set(Phase.Idle); }
+                catch (OperationCanceledException) when (cts.IsCancellationRequested) { Set(Phase.Idle); }
                 catch (Exception ex) { Log.Crash(ex); Set(Phase.Failed, -1, Friendly(ex)); }
             });
         }
@@ -190,7 +190,7 @@ namespace Pour
             if (ex is FileNotFoundException && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(UrlOverrideVar))) return ex.Message;
             if (ex is FileNotFoundException || (he != null && he.Message.Contains("404")))
                 return "Not published yet for Pour " + Version + ".";
-            if (he != null || ex is System.Net.WebException) return "Couldn't download. Check your connection.";
+            if (he != null || ex is System.Net.WebException || ex is OperationCanceledException) return "Couldn't download. Check your connection.";
             return ex.Message;
         }
 
@@ -218,8 +218,21 @@ namespace Pour
                         {
                             var buf = new byte[81920];
                             int n, lastPct = -1;
-                            while ((n = await inp.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                            // HttpClient.Timeout stops at the headers: a connection that goes quiet would hang here for good
+                            while (true)
                             {
+                                using (var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                                {
+                                    quiet.CancelAfter(TimeSpan.FromSeconds(60));
+                                    var read = inp.ReadAsync(buf, 0, buf.Length, quiet.Token);
+                                    if (await Task.WhenAny(read, Task.Delay(Timeout.Infinite, quiet.Token)).ConfigureAwait(false) != read)
+                                    {
+                                        ct.ThrowIfCancellationRequested();
+                                        throw new System.Net.WebException("the download stopped");
+                                    }
+                                    n = await read.ConfigureAwait(false);
+                                }
+                                if (n <= 0) break;
                                 outp.Write(buf, 0, n);
                                 got += n;
                                 if (total > 0)
@@ -277,6 +290,8 @@ namespace Pour
                     string n = Path.GetFileName(d);
                     if (n != Version) try { Directory.Delete(d, true); } catch { }
                 }
+                foreach (var f in Directory.GetFiles(Root, "download-*.zip"))      // left by a download that was cut off
+                    if (File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddHours(-1)) try { File.Delete(f); } catch { }
             }
             catch { }
         }

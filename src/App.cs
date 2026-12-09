@@ -186,7 +186,16 @@ namespace Pour
         }
 
         // Settings > osu! Mode > Download: fetch the module, load it, bring the osu! page in without a restart
-        public void InstallOsuModule() => OsuHost.Install(() => { Panel.AttachOsu(); RefreshAppearance(); });
+        public void InstallOsuModule() => OsuHost.Install(() =>
+        {
+            Panel.AttachOsu();
+            // what startup does when the module is already there
+            Dl.RestoreWaiting();
+            if (tray != null && Dl.Jobs.Any(j => j.Waiting)) osuWait.Start();
+            var module = OsuHost.Module;
+            if (module != null) _ = Task.Run(() => { try { module.CleanTemp(); } catch (Exception ex) { Log.Crash(ex); } });
+            RefreshAppearance();
+        });
 
         public void RefreshAppearance()
         {
