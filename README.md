@@ -8,7 +8,7 @@
 - Copy a link anywhere and click the notification, or press **Ctrl+Alt+D**.
 - Queue with 1 to 4 downloads at once. Playlists get their own folder.
 - Sets up yt-dlp and ffmpeg on first run and keeps yt-dlp updated.
-- Optional osu! Mode (Settings > osu! Mode > Download, about 2.4 MB): the pink theme, osu! map and skin links imported into lazer or stable, a replay renderer to MP4, and the pages below. It isn't part of Pour.exe; it is downloaded once, on demand.
+- Optional osu! Mode (Settings > osu! Mode > Download, about 2.4 MB): the pink theme, osu! map and skin links imported into lazer or stable, a replay renderer to MP4, and the pages below. Not everyone wants it, so it isn't part of Pour.exe and adds nothing to its size (about 1.4 MB); it is downloaded once, on demand, only if you click Download.
 - osu! Mode also mixes skins: swap hitsounds, cursor or interface between them, save presets and apply tweaks.
 - BeatSnap tab in osu! Mode: make a practice difficulty of any map. Change the rate or BPM, HP, CS, AR and OD (with locks, AR/OD scaling, Hard Rock circle size, no spinners, four presets) and Pour writes the new .osu and a matching mp3.
 - Dark, OLED and Light themes.
