@@ -48,11 +48,21 @@ namespace Pour
     {
         // tests point this at their own output folder
         public static string Path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "crash.log");
+        public static long MaxBytes = 1024 * 1024;
+
         public static void Crash(Exception ex)
         {
             try
             {
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
+                // never grows without end: past 1 MB the log starts over, the previous one kept as crash.old.log
+                var fi = new FileInfo(Path);
+                if (fi.Exists && fi.Length > MaxBytes)
+                {
+                    string old = System.IO.Path.ChangeExtension(Path, ".old.log");
+                    if (File.Exists(old)) File.Delete(old);
+                    File.Move(Path, old);
+                }
                 File.AppendAllText(Path, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + ex + "\r\n\r\n");
             }
             catch { }
@@ -291,6 +301,15 @@ namespace Pour
             flashError = !ok;
             UpdateTray(true);
             Balloon(title, text, ok ? ToolTipIcon.None : ToolTipIcon.Warning, () => { ShowPanel(); Panel.ShowConvertResults(); });
+        }
+
+        public void NotifyBeatSnapDone(bool ok, string title, string text)
+        {
+            if (tray == null) return;
+            flashUntil = DateTime.Now.AddSeconds(4);
+            flashError = !ok;
+            UpdateTray(true);
+            Balloon(title, text, ok ? ToolTipIcon.None : ToolTipIcon.Warning, () => { ShowPanel(); Panel.ShowBeatSnapResults(); });
         }
 
         void Balloon(string title, string text, ToolTipIcon icon, Action click)

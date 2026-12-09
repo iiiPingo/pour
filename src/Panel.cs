@@ -318,7 +318,7 @@ namespace Pour
         int ExpandedNavW => S(ExpandedNavDp);
         int TargetNavW => app.S.OsuMode ? (app.S.NavExpanded ? ExpandedNavW : CollapsedNavW) : 0;
         int NavW => app.S.OsuMode ? (navAnimating ? (int)Math.Round(navWCurrent) : TargetNavW) : 0;
-        int ContentW => app.S.OsuMode ? S(432) : S(412);
+        int ContentW => app.S.OsuMode ? S(448) : S(412);
         int W => NavW + ContentW;
         int Pad => S(16);
         int CX => NavW + Pad;
@@ -331,7 +331,7 @@ namespace Pour
         int VisibleRows => Math.Max(1, Math.Min(MaxRows, app.Dl.Jobs.Count));
         int ListH => app.Dl.Jobs.Count == 0 ? S(92) : VisibleRows * RowH;
 
-        bool OsuDownloadView => activePage == NavPage.Osu && app.S.OsuView != "render" && app.S.OsuView != "convert";
+        bool OsuDownloadView => activePage == NavPage.Osu && app.S.OsuView != "render" && app.S.OsuView != "convert" && app.S.OsuView != "beatsnap";
         bool OsuRenderView => activePage == NavPage.Osu && app.S.OsuView == "render";
 
         Rectangle UrlField => new Rectangle(CX, S(58), CW, S(42));
@@ -440,6 +440,11 @@ namespace Pour
                 try
                 {
                     if (rowDragActive) { e.Effect = DragDropEffects.None; return; }
+                    if (OsuBeatSnapView && e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        e.Effect = !bsBusy && BsDroppable(e.Data.GetData(DataFormats.FileDrop) as string[]) != null ? DragDropEffects.Copy : DragDropEffects.None;
+                        return;
+                    }
                     if (OsuConvertView && e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         e.Effect = CvDroppable(e.Data.GetData(DataFormats.FileDrop) as string[]).Count > 0 ? DragDropEffects.Copy : DragDropEffects.None;
@@ -463,6 +468,12 @@ namespace Pour
                 try
                 {
                     if (rowDragActive) return;
+                    if (OsuBeatSnapView && e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        string map = BsDroppable(e.Data.GetData(DataFormats.FileDrop) as string[]);
+                        if (map != null) BsOpen(map);
+                        return;
+                    }
                     if (OsuConvertView && e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         CvDrop(e.Data.GetData(DataFormats.FileDrop) as string[]);
@@ -507,6 +518,8 @@ namespace Pour
                     else if (OsuRenderView && (OsuEngine.IsBusy || osuUploading || osuInstalling) && osuProgress < 0)
                         Invalidate();
                     else if (OsuConvertView && cvBusy)
+                        Invalidate();
+                    else if (OsuBeatSnapView && (bsBusy || BsLinkBusy))
                         Invalidate();
                     else if (activePage == NavPage.Osu && osuCopiedUntil > DateTime.MinValue && DateTime.Now >= osuCopiedUntil)
                     { osuCopiedUntil = DateTime.MinValue; Invalidate(); }
@@ -819,10 +832,12 @@ namespace Pour
                 SyncMadeDir();
                 if (OsuDownloadView) RefreshInstalls();
                 else if (OsuConvertView) CvShown();
+                else if (OsuBeatSnapView) BsShown();
                 else if (!osuScannedOnce) ScanLatestReplay();
                 else PollLatestReplay();
             }
             if (!OsuConvertView) CvLeft();
+            if (!OsuBeatSnapView) BsLeft();
             hover = pressed = null;
             urlError = false;
             Relayout();
@@ -884,12 +899,14 @@ namespace Pour
                 if (activePage == NavPage.Settings) { activePage = NavPage.Downloads; SyncInputs(); }
                 if (activeTip != null) { activeTip = null; try { tip.SetToolTip(this, ""); } catch { } }
                 CvHidden();         // sounds and the skin scan stop; a running conversion carries on
+                BsLeft();
             }
             else if (activePage == NavPage.Osu && app.S.OsuMode)
             {
                 PollLatestReplay();
                 if (OsuDownloadView) RefreshInstalls();
                 else if (OsuConvertView) CvShown();
+                else if (OsuBeatSnapView) BsShown();
             }
             SyncOsuPoll();
         }
@@ -1991,14 +2008,19 @@ namespace Pour
 
         void PaintOsu(Graphics g)
         {
-            Segmented(g, new Rectangle(CX, S(11), S(264), S(34)), new[] { "Download", "Render", "Convert" },
-                OsuRenderView ? 1 : OsuConvertView ? 2 : 0, "osuview", i => ShowOsuView(i == 1 ? "render" : i == 2 ? "convert" : "download"));
+            // four tabs fill the space up to the header buttons, each cell as wide as its label
+            var tabs = new[] { "Download", "Render", "Convert", "BeatSnap" };
+            var tabViews = new[] { "download", "render", "convert", "beatsnap" };
+            var tabW = tabs.Select(t => (float)TextRenderer.MeasureText(g, t, fBold, Size.Empty, Measure).Width + S(22)).ToArray();
+            Segmented(g, new Rectangle(CX, S(11), HeaderSlot(2).X - S(8) - CX, S(34)), tabs,
+                OsuRenderView ? 1 : OsuConvertView ? 2 : OsuBeatSnapView ? 3 : 0, "osuview", i => ShowOsuView(tabViews[i]), tabW);
             if (OsuRenderView) IconButton(g, GRetry, HeaderSlot(2), "osurefresh", ScanLatestReplay, fIconSmall, tipText: "Refresh latest replay");
             else if (OsuConvertView) IconButton(g, GRetry, HeaderSlot(2), "cvrefresh", CvShown, fIconSmall, tipText: "Refresh skins");
             PinButton(g, HeaderSlot(1));
             IconButton(g, GCancel, HeaderSlot(0), "hide", Dismiss, fIconSmall, tipText: "Hide");
             if (OsuRenderView) PaintOsuRender(g);
             else if (OsuConvertView) PaintConvert(g);
+            else if (OsuBeatSnapView) PaintBeatSnap(g);
             else PaintOsuDownload(g);
         }
 
@@ -2744,6 +2766,10 @@ namespace Pour
                 {
                     CvStartSlide(h.Key, e.X);
                 }
+                else if (e.Button == MouseButtons.Left && h != null && h.Key.StartsWith("bs:") && OsuBeatSnapView)
+                {
+                    BsStartSlide(h.Key, e.X);
+                }
                 else if (e.Button == MouseButtons.Left && h != null && (h.Key == "osudim" || h.Key == "osuvol"))
                 {
                     sliderDragKey = h.Key;
@@ -2793,6 +2819,7 @@ namespace Pour
                     sliderDragSet = null;
                     Capture = false;
                     pressed = null;
+                    if (OsuBeatSnapView) BsPersist();
                     app.S.Save();
                     Invalidate();
                     return;
@@ -2823,7 +2850,7 @@ namespace Pour
                 try { navAnim?.Dispose(); } catch { }
                 try { scrollAnim?.Dispose(); } catch { }
                 try { osuPoll?.Stop(); osuPoll?.Dispose(); } catch { }
-                try { StopConvert(); CvDisposeThumbs(); } catch { }
+                try { StopConvert(); CvDisposeThumbs(); bsStarTimer?.Dispose(); bsBg?.Dispose(); } catch { }
             }
             base.Dispose(disposing);
         }
@@ -2841,7 +2868,7 @@ namespace Pour
                 if (Math.Abs(d) < 0.6f) scrollPx = scrollGoal;
                 else { scrollPx += d * 0.3f; more = true; }
             }
-            else if (OsuConvertView)
+            else if (OsuConvertView || OsuBeatSnapView)
             {
                 float d = cvScrollGoal - cvScrollPx;
                 if (Math.Abs(d) < 0.6f) cvScrollPx = cvScrollGoal;
@@ -2876,8 +2903,9 @@ namespace Pour
                 app.S.Save();
                 Invalidate();
             }
-            else if (OsuConvertView)
+            else if (OsuConvertView || OsuBeatSnapView)
             {
+                if (OsuBeatSnapView && BsWheel(e.Delta)) { Invalidate(); return; }
                 cvScrollGoal = Math.Max(0, Math.Min(CvMaxScroll, cvScrollGoal - e.Delta * S(56) / 120f));
                 if (!scrollAnim.Enabled) scrollAnim.Start();
             }

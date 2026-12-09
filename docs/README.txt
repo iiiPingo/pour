@@ -1,6 +1,16 @@
 Pour - video & audio downloader for your tray
 =============================================
 
+NEW IN 1.12.0
+- New BeatSnap tab on the osu! page (osu! Mode on), next to Download, Render and Convert. Make a practice difficulty of any map: change the rate or BPM, HP, CS, AR and OD, then Create map. Pour writes the new .osu and a matching mp3 (made with Pour's own ffmpeg) and never changes the original.
+- Lock any value to keep it for every map, let AR and OD follow the rate, use Hard Rock circle size, remove spinners, change the pitch with the speed, or use high-quality mp3. Four presets keep your favourite settings. A live star rating shows for osu!standard maps.
+- BeatSnap follows osu! song select by itself, for osu!lazer and osu! stable. A pill under the tabs shows Lazer, Stable or Waiting. Click a map in the game and it appears. Browse, or drop a .osu, .osz or map folder, still works. A drop-arrow lists the map's difficulties from easiest to hardest.
+- osu! stable: the new difficulty and audio are saved next to the original (press F5 on song select).
+- osu!lazer: Create adds the new difficulty to the same set (a backup of lazer's database is saved first), or goes through lazer's Edit externally if the database can't be written. lazer is read through tosu, which Pour only downloads (about 50 MB, once) after you click Download in the tab.
+- The osu! Mode tab bar is a little wider, with room for the refresh button.
+- BeatSnap follows the behaviour of osu!beatsnap by ISdook (https://github.com/ISdook/osu-beatsnap), credited at the bottom of the tab. Star rating uses oppai-ng (public domain).
+- This update has been made by ISdook.
+
 NEW IN 1.11.0
 - New Copy button on finished downloads (next to Play, Open folder and Remove): copies the video, audio, GIF or playlist files right to your clipboard so you can paste them straight into Discord, WhatsApp or Explorer.
 - Drag any finished download straight out of Pour into Discord, Explorer or another app without closing Pour.

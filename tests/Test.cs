@@ -25,7 +25,7 @@ namespace Pour
             string dir = args.Length > 0 ? args[0] : ".";
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
             CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
-            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); }
+            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); BeatSnapTests(dir); Pictures(dir); PinTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
@@ -1312,7 +1312,7 @@ namespace Pour
             app.RefreshAppearance();
             Check("osu! Mode switches active accent to pink", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb());
             Check("osu! Mode shows slim collapsed rail by default",
-                p.NavWForTest >= Sc(48) && p.NavWForTest <= Sc(54) && p.Width == p.CollapsedNavWForTest + Sc(432));
+                p.NavWForTest >= Sc(48) && p.NavWForTest <= Sc(54) && p.Width == p.CollapsedNavWForTest + Sc(448));
             p.SetReplayForTest(new OsuReplay
             {
                 FilePath = @"C:\osu!\Replays\Anas -xi - FREEDOM DiVE [FOUR DIMENSIONS] (2026-12-01).osr",
@@ -1399,7 +1399,7 @@ namespace Pour
             // Expanded sidebar state
             st.NavExpanded = true;
             p.Relayout();
-            Check("Expanded sidebar widens nav rail with labels", p.NavWForTest == p.ExpandedNavWForTest && p.Width == p.ExpandedNavWForTest + Sc(432));
+            Check("Expanded sidebar widens nav rail with labels", p.NavWForTest == p.ExpandedNavWForTest && p.Width == p.ExpandedNavWForTest + Sc(448));
             SavePage(p, Path.Combine(dir, "osu-expanded.png"), NavPage.Osu);
 
             // 3-second auto-refresh change detection & manual selection preservation
@@ -1556,7 +1556,7 @@ namespace Pour
                 File.WriteAllBytes(p3, new byte[] { 1 });
                 var folderFallback = new Job { State = JobState.Done, Playlist = true, Count = 3, FilesDone = 3, FilePath = p3 };
                 var fbDrop = Job.FileDropPaths(folderFallback);
-                Check("FileDropPaths falls back to playlist folder when individual paths aren't tracked", fbDrop.Count == 1 && fbDrop[0] == plDir);
+                Check("FileDropPaths falls back to playlist folder when individual paths aren't tracked", fbDrop.Count == 1 && Path.GetFullPath(fbDrop[0]).TrimEnd('\\') == Path.GetFullPath(plDir).TrimEnd('\\'));
 
                 Directory.Delete(plDir, true);
                 Check("FileDropPaths returns empty when fallback folder is deleted", Job.FileDropPaths(folderFallback).Count == 0);

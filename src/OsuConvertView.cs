@@ -155,12 +155,13 @@ namespace Pour
                 cvCts?.Cancel();
                 cvPresetCts?.Cancel();
                 try { cvWork?.Wait(5000); } catch (AggregateException) { }    // canceled or failed: already reported
+                BsStop();
             }
             catch (Exception ex) { Log.Crash(ex); }
         }
 
         // for the tray ring: 0 to 1 while converting, otherwise -1
-        internal double ConvertProgress => cvBusy ? Math.Max(0, Math.Min(1, cvProgress)) : -1;
+        internal double ConvertProgress => cvBusy ? Math.Max(0, Math.Min(1, cvProgress)) : BeatSnapProgress;
 
         // a click on the "converted" notification
         internal void ShowConvertResults()
