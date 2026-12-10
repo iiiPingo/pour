@@ -30,7 +30,7 @@ namespace Pour
     enum BsLink { Waiting, Stable, Lazer, LazerStarting, LazerNoTosu, StableError, LazerNeedsHelper }
     enum BsLazerPlan { NeedsHelper, Start, Wait }
 
-    // the memory reader and Realm assemblies are inside Pour.Osu.dll (resources "lib.<name>.dll"); this loads them when first needed
+    // the two memory reader assemblies are inside Pour.exe (resources "lib.<name>.dll"); this loads them when first needed
     static class BsLibs
     {
         static bool installed, realmInstalled;
@@ -261,15 +261,32 @@ namespace Pour
         }
     }
 
-    // a private copy of tosu next to Pour's other tools: downloaded once (about 50 MB) and updated when GitHub has a newer release
+    public enum TosuPhase { Idle, Downloading, Removing, Failed }
+
+    // a private copy of tosu next to Pour's other tools. It isn't part of Pour: it is downloaded (about 50 MB) when the player
+    // presses Download (Settings or the BeatSnap tab), kept up to date when GitHub has a newer release, and can be removed again
     sealed class BsTosuInstaller
     {
-        public const string LatestApi = "https://api.github.com/repos/tosuapp/tosu/releases/latest";
+        public static string LatestApi = "https://api.github.com/repos/tosuapp/tosu/releases/latest";
         public static string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pour", "tosu");
         static string ExePath => Path.Combine(Root, "tosu.exe");
         static string TagFile => Path.Combine(Root, "installed-version.txt");
         public static bool IsInstalled => File.Exists(ExePath);
+        // installed and not on its way out: what the watcher may start
+        public static bool Ready => IsInstalled && Phase != TosuPhase.Removing;
         public static string Exe => ExePath;
+
+        static readonly object Gate = new object(), PhaseLock = new object();
+        public static volatile TosuPhase Phase = TosuPhase.Idle;
+        public static volatile int Percent = -1;        // -1: not known
+        public static volatile string Error = "";
+        public static event Action Changed;             // raised on a worker thread
+
+        static void Set(TosuPhase phase, string error = "", int percent = -1)
+        {
+            Error = error; Percent = percent; Phase = phase;
+            try { Changed?.Invoke(); } catch (Exception ex) { Log.Crash(ex); }
+        }
 
         public static readonly Dictionary<string, string> RequiredConfig = new Dictionary<string, string>
         {
@@ -309,34 +326,107 @@ namespace Pour
             return req;
         }
 
-        // true when tosu.exe is ready. A network problem leaves an existing copy in place
-        public static bool EnsureInstalled(Action<string> progress)
+        // null when GitHub can't be reached or has no Windows build
+        static Tuple<string, string> FetchLatest()
         {
-            Directory.CreateDirectory(Root);
-            Tuple<string, string> latest = null;
             try
             {
                 using (var resp = Create(LatestApi).GetResponse())
                 using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                    latest = ParseLatest(rd.ReadToEnd());
+                    return ParseLatest(rd.ReadToEnd());
             }
-            catch { }
-            if (latest != null && (!IsInstalled || !string.Equals(InstalledTag, latest.Item1, StringComparison.OrdinalIgnoreCase)))
-            {
-                try { Install(latest.Item1, latest.Item2, progress); }
-                catch { if (!IsInstalled) return false; }
-            }
-            if (!IsInstalled) return false;
-            WriteConfig();
-            return true;
+            catch { return null; }
         }
 
+        // Download button: installs tosu on a worker thread. Progress and the outcome are in Phase / Percent / Error
+        public static void Download()
+        {
+            lock (PhaseLock)
+            {
+                if (Phase == TosuPhase.Downloading || Phase == TosuPhase.Removing) return;
+                Set(TosuPhase.Downloading);
+            }
+            Task.Run(() =>
+            {
+                try
+                {
+                    lock (Gate)
+                    {
+                        var latest = FetchLatest();
+                        if (latest == null) throw new WebException("GitHub didn't answer");
+                        Directory.CreateDirectory(Root);
+                        Install(latest.Item1, latest.Item2, null);
+                        WriteConfig();
+                    }
+                    Set(TosuPhase.Idle);
+                }
+                catch (Exception ex)
+                {
+                    Log.Crash(ex);
+                    Set(TosuPhase.Failed, ex is WebException || ex is TimeoutException ? "Couldn't download tosu. Check your connection."
+                        : ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException ? "Couldn't unpack tosu. Try again." : "Couldn't install tosu.");
+                }
+            });
+        }
+
+        // Remove button: stopRunning ends tosu first (it holds its own files); then the folder goes, freeing the space
+        public static void Remove(Action stopRunning)
+        {
+            lock (PhaseLock)
+            {
+                if (Phase == TosuPhase.Downloading || Phase == TosuPhase.Removing) return;
+                Set(TosuPhase.Removing);
+            }
+            Task.Run(() =>
+            {
+                try
+                {
+                    // before the lock: stopping takes the host's lock, which EnsureRunning holds while it waits for Gate
+                    try { stopRunning?.Invoke(); } catch (Exception ex) { Log.Crash(ex); }
+                    lock (Gate)
+                    {
+                        for (int i = 0; ; i++)
+                        {
+                            try { if (Directory.Exists(Root)) Directory.Delete(Root, true); break; }
+                            catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && i < 8) { Thread.Sleep(250); }
+                        }
+                    }
+                    Set(TosuPhase.Idle);
+                }
+                catch (Exception ex)
+                {
+                    Log.Crash(ex);
+                    Set(TosuPhase.Failed, "Couldn't remove tosu. Close it and try again.");
+                }
+            });
+        }
+
+        // true when tosu.exe is ready. Only keeps an installed copy current: it never downloads on its own.
+        // A network problem leaves the existing copy in place
+        public static bool EnsureInstalled(Action<string> progress)
+        {
+            lock (Gate)
+            {
+                if (!IsInstalled) return false;
+                var latest = FetchLatest();
+                if (latest != null && !string.Equals(InstalledTag, latest.Item1, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { Install(latest.Item1, latest.Item2, progress); }
+                    catch (Exception ex) when (ex is IOException || ex is WebException || ex is InvalidDataException || ex is UnauthorizedAccessException) { Log.Crash(ex); }
+                }
+                if (!IsInstalled) return false;
+                WriteConfig();
+                return true;
+            }
+        }
+
+        // the zip is unpacked beside the install first, so a cut-off download or a bad archive leaves what is there untouched
         static void Install(string tag, string zipUrl, Action<string> progress)
         {
-            string zip = Path.Combine(Root, "download.zip");
+            Directory.CreateDirectory(Root);
+            string zip = Path.Combine(Root, "download.zip"), fresh = Path.Combine(Root, "new");
             try
             {
-                progress?.Invoke("Downloading the lazer helper…");
                 using (var resp = Create(zipUrl).GetResponse())
                 using (var input = resp.GetResponseStream())
                 using (var output = new FileStream(zip, FileMode.Create, FileAccess.Write))
@@ -349,26 +439,39 @@ namespace Pour
                         output.Write(buf, 0, n);
                         done += n;
                         int pct = total > 0 ? (int)(done * 100 / total) : -1;
-                        if (pct != last && pct >= 0) { last = pct; progress?.Invoke("Downloading the lazer helper… " + pct + "%"); }
+                        if (pct != last && pct >= 0)
+                        {
+                            last = pct;
+                            progress?.Invoke("Updating tosu… " + pct + "%");
+                            if (Phase == TosuPhase.Downloading) { Percent = pct; try { Changed?.Invoke(); } catch { } }
+                        }
                     }
+                    if (total > 0 && done != total) throw new IOException("the download was cut off");
                 }
+                if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
                 using (var archive = ZipFile.OpenRead(zip))
                 {
                     if (!archive.Entries.Any(e => string.Equals(e.Name, "tosu.exe", StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("no tosu.exe in the download");
-                    string root = Path.GetFullPath(Root).TrimEnd('\\') + "\\";
+                    string root = Path.GetFullPath(fresh).TrimEnd('\\') + "\\";
                     foreach (var e in archive.Entries)
                     {
                         if (e.Name.Length == 0) continue;
                         string rel = string.Equals(e.Name, "tosu.exe", StringComparison.OrdinalIgnoreCase) ? e.Name : e.FullName;
-                        string target = Path.GetFullPath(Path.Combine(Root, rel.Replace('/', '\\')));
+                        string target = Path.GetFullPath(Path.Combine(fresh, rel.Replace('/', '\\')));
                         if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
                         Directory.CreateDirectory(Path.GetDirectoryName(target));
                         e.ExtractToFile(target, true);
                     }
                 }
+                foreach (var f in Directory.GetFiles(fresh)) { string t = Path.Combine(Root, Path.GetFileName(f)); File.Delete(t); File.Move(f, t); }
+                foreach (var d in Directory.GetDirectories(fresh)) { string t = Path.Combine(Root, Path.GetFileName(d)); if (Directory.Exists(t)) Directory.Delete(t, true); Directory.Move(d, t); }
                 File.WriteAllText(TagFile, tag);
             }
-            finally { try { if (File.Exists(zip)) File.Delete(zip); } catch { } }
+            finally
+            {
+                try { if (File.Exists(zip)) File.Delete(zip); } catch { }
+                try { if (Directory.Exists(fresh)) Directory.Delete(fresh, true); } catch { }
+            }
         }
 
         // tosu.env: quiet (no dashboard, no overlay, no self-update); other lines are kept
@@ -418,6 +521,20 @@ namespace Pour
                     return true;
                 }
                 catch (Exception ex) when (ex is Win32Exception || ex is InvalidOperationException) { Log.Crash(ex); return false; }
+            }
+        }
+
+        // ends tosu and waits for it to let go of its files; it can be started again afterwards
+        public void Stop()
+        {
+            lock (gate)
+            {
+                var p = proc;
+                proc = null;
+                checkedInstall = false;
+                if (p == null) return;
+                Kill(p);
+                try { p.WaitForExit(3000); } catch { }
             }
         }
 
@@ -609,7 +726,6 @@ namespace Pour
         List<BsProcess> procs = new List<BsProcess>();
         string lastStable, lastLazer;
         bool tosuStarting, stableFailed;
-        volatile bool allowDownload;
         volatile bool active, paused;
         BsLink link = BsLink.Waiting;
 
@@ -641,14 +757,13 @@ namespace Pour
         // try the lazer helper again now
         public void Retry() { nextTosu = DateTime.MinValue; }
 
-        // the player agreed to download the lazer helper (tosu); without that nothing is downloaded
-        public void AllowDownload() { allowDownload = true; nextTosu = DateTime.MinValue; }
-        public bool DownloadAllowed => allowDownload;
+        // ends the running helper (Remove in Settings needs its files free)
+        public void StopHelper() { host.Stop(); nextTosu = DateTime.MinValue; }
 
-        // what to do about the helper while lazer runs and nothing answers: ask first, never download on its own.
-        // An installed helper means it was agreed to earlier: it is started (and kept up to date)
-        public static BsLazerPlan PlanHelper(bool installed, bool allowed, bool starting, bool retryDue) =>
-            !installed && !allowed ? BsLazerPlan.NeedsHelper : !starting && retryDue ? BsLazerPlan.Start : BsLazerPlan.Wait;
+        // what to do about the helper while lazer runs and nothing answers: nothing is downloaded on its own.
+        // Without tosu the player is shown the Download button; an installed copy is started (and kept up to date)
+        public static BsLazerPlan PlanHelper(bool installed, bool starting, bool retryDue) =>
+            !installed ? BsLazerPlan.NeedsHelper : !starting && retryDue ? BsLazerPlan.Start : BsLazerPlan.Wait;
 
         public string Text
         {
@@ -659,8 +774,8 @@ namespace Pour
                     case BsLink.Stable: return "Connected: osu! stable";
                     case BsLink.Lazer: return "Connected: osu!lazer";
                     case BsLink.LazerStarting: return string.IsNullOrEmpty(host.Progress) ? "osu!lazer found, starting the helper…" : host.Progress;
-                    case BsLink.LazerNoTosu: return "osu!lazer found, but its helper isn't available";
-                    case BsLink.LazerNeedsHelper: return "osu!lazer found: it needs a helper to be followed";
+                    case BsLink.LazerNoTosu: return "osu!lazer found, but tosu couldn't be started";
+                    case BsLink.LazerNeedsHelper: return "osu!lazer found: tosu is needed to follow it";
                     case BsLink.StableError: return "osu! stable found, but it can't be read";
                     default: return "Waiting for osu!";
                 }
@@ -780,7 +895,7 @@ namespace Pour
             {
                 if (snap == null)
                 {
-                    var plan = PlanHelper(BsTosuInstaller.IsInstalled, allowDownload, tosuStarting, now >= nextTosu);
+                    var plan = PlanHelper(BsTosuInstaller.Ready, tosuStarting, now >= nextTosu);
                     if (plan == BsLazerPlan.NeedsHelper) return BsLink.LazerNeedsHelper;
                     if (plan == BsLazerPlan.Start)
                     {
@@ -793,7 +908,7 @@ namespace Pour
                             finally { tosuStarting = false; }
                         });
                     }
-                    return tosuStarting || (BsTosuInstaller.IsInstalled && now < nextTosu) ? BsLink.LazerStarting : BsLink.LazerNoTosu;
+                    return tosuStarting || (BsTosuInstaller.Ready && now < nextTosu) ? BsLink.LazerStarting : BsLink.LazerNoTosu;
                 }
                 return BsLink.LazerNoTosu;
             }

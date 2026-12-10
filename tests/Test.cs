@@ -25,8 +25,7 @@ namespace Pour
             string dir = args.Length > 0 ? args[0] : ".";
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
             CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
-            OsuHost.Module = new OsuModule();      // osu! Mode is a downloadable module in Pour; here it is always installed
-            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); BeatSnapTests(dir); OsuHostTests(dir); Pictures(dir); PinTests(dir); }
+            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); BeatSnapTests(dir); Pictures(dir); PinTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
@@ -268,7 +267,7 @@ namespace Pour
             var d = new Downloader(s);
             int started = 0;
             CancellationToken token = default(CancellationToken);
-            d.RunOsu = (link, options, progress, t, ct) => { token = ct; Interlocked.Increment(ref started); return new TaskCompletionSource<OsuRunResult>().Task; };
+            d.RunOsu = (link, options, progress, t, ct) => { token = ct; Interlocked.Increment(ref started); return new TaskCompletionSource<OsuGetResult>().Task; };
             var job = d.Add("https://osu.ppy.sh/beatmapsets/2282701", true);
             Check("an osu! link doesn't wait for yt-dlp", job.IsOsu && job.State == JobState.Running && !job.Gif && !job.OpenWhenDone && !d.ToolsReady);
             Check("the same map isn't added twice", d.Add("https://osu.ppy.sh/beatmapsets/2282701") == null);
@@ -1169,19 +1168,19 @@ namespace Pour
                 st.OsuView = "render";
                 p.SwitchPageForTest(NavPage.Osu);
                 Open();
-                Check("pin: replay auto-refresh runs while pinned and showing", p.O.OsuPollActiveForTest);
+                Check("pin: replay auto-refresh runs while pinned and showing", p.OsuPollActiveForTest);
                 p.ClickAwayForTest();
-                Check("pin: replay auto-refresh keeps running after clicking away", p.Visible && p.O.OsuPollActiveForTest);
+                Check("pin: replay auto-refresh keeps running after clicking away", p.Visible && p.OsuPollActiveForTest);
                 p.SwitchPageForTest(NavPage.Downloads);
                 p.ClickAwayForTest();
-                Check("pin: pinned, going from the osu! page to Downloads stays open", p.Visible && !p.O.OsuPollActiveForTest);
+                Check("pin: pinned, going from the osu! page to Downloads stays open", p.Visible && !p.OsuPollActiveForTest);
                 Draw();
                 p.ClickForTest("hide");
                 Check("pin: the close button still hides a pinned Pour", !p.Visible && st.KeepOnTop);
                 Open();
                 p.SwitchPageForTest(NavPage.Osu);
                 app.TogglePanel();
-                Check("pin: hiding a pinned Pour stops the replay auto-refresh", !p.Visible && !p.O.OsuPollActiveForTest);
+                Check("pin: hiding a pinned Pour stops the replay auto-refresh", !p.Visible && !p.OsuPollActiveForTest);
 
                 // picture: the header in every theme, off / hover / pinned
                 st.OsuView = "download";
@@ -1314,7 +1313,7 @@ namespace Pour
             Check("osu! Mode switches active accent to pink", Theme.Accent.ToArgb() == Theme.OsuPink.ToArgb());
             Check("osu! Mode shows slim collapsed rail by default",
                 p.NavWForTest >= Sc(48) && p.NavWForTest <= Sc(54) && p.Width == p.CollapsedNavWForTest + Sc(448));
-            p.O.SetReplayForTest(new OsuReplay
+            p.SetReplayForTest(new OsuReplay
             {
                 FilePath = @"C:\osu!\Replays\Anas -xi - FREEDOM DiVE [FOUR DIMENSIONS] (2026-12-01).osr",
                 GameMode = 0,
@@ -1332,14 +1331,14 @@ namespace Pour
             SavePage(p, Path.Combine(dir, "osu-dark.png"), NavPage.Osu);
 
             // Render & open intent state handling
-            p.O.BeginRenderIntentForTest(true);
-            Check("Render & open state tracks openWhenDone flag", p.O.OsuOpenWhenDoneForTest);
-            Check("Render & open finishes and clears flag", p.O.FinishRenderIntentForTest() && !p.O.OsuOpenWhenDoneForTest);
+            p.BeginRenderIntentForTest(true);
+            Check("Render & open state tracks openWhenDone flag", p.OsuOpenWhenDoneForTest);
+            Check("Render & open finishes and clears flag", p.FinishRenderIntentForTest() && !p.OsuOpenWhenDoneForTest);
 
             // Post Render & open: Copy link uploads once, caches URL, second click copies cached URL without re-uploading
             string testRendered = Path.Combine(dir, "Very Long Beatmap Artist Name - Extremely Long Song Title [Another Super Long Difficulty Name] (2026-12-01).mp4");
             File.WriteAllBytes(testRendered, new byte[] { 0, 1, 2, 3 });
-            p.O.SetFinishedRenderForTest(testRendered, null);
+            p.SetFinishedRenderForTest(testRendered, null);
             SavePage(p, Path.Combine(dir, "osu-open-done.png"), NavPage.Osu);
             int uploadCalls = 0;
             string clip1 = null, clip2 = null;
@@ -1358,12 +1357,12 @@ namespace Pour
                 return hr;
             }))
             {
-                string link1 = WaitTask(p.O.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip1 = txt; return true; }, CancellationToken.None));
-                string link2 = WaitTask(p.O.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip2 = txt; return true; }, CancellationToken.None));
+                string link1 = WaitTask(p.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip1 = txt; return true; }, CancellationToken.None));
+                string link2 = WaitTask(p.CopyOrUploadLinkAsync(mockLinkHandler, txt => { clip2 = txt; return true; }, CancellationToken.None));
                 Check("Copy link uploads once after Render & open and reuses cached URL on repeat clicks",
                     uploadCalls == 1 && link1 == "https://files.catbox.moe/cached1.mp4"
                     && link2 == link1 && clip1 == link1 && clip2 == link1
-                    && p.O.OsuUploadedUrlForTest == link1);
+                    && p.OsuUploadedUrlForTest == link1);
             }
 
             // Render as link flow: render -> upload -> HEAD verify -> clipboard link + UI finish state
@@ -1377,12 +1376,12 @@ namespace Pour
                 return hr;
             }))
             {
-                WaitTask(p.O.RunRenderAsLinkForTestAsync(testRendered, mockRenderLinkHandler, copied => clipboardLink = copied));
+                WaitTask(p.RunRenderAsLinkForTestAsync(testRendered, mockRenderLinkHandler, copied => clipboardLink = copied));
             }
             Check("Render as link sets link status and copies URL",
                 clipboardLink == "https://files.catbox.moe/test99.mp4"
-                && p.O.OsuUploadedUrlForTest == "https://files.catbox.moe/test99.mp4"
-                && p.O.OsuStatusForTest.StartsWith("Link copied"));
+                && p.OsuUploadedUrlForTest == "https://files.catbox.moe/test99.mp4"
+                && p.OsuStatusForTest.StartsWith("Link copied"));
             SavePage(p, Path.Combine(dir, "osu-link-done.png"), NavPage.Osu);
 
             // Sidebar animation interpolation & bounds (ease-out cubic 0..180ms)
@@ -1409,14 +1408,14 @@ namespace Pour
             DateTime tA = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
             DateTime tB = tA.AddSeconds(5);
             Check("Auto-refresh loads initial scan and skips unchanged 3s poll",
-                p.O.EvaluateAutoRefreshChange(repA, tA, false)
-                && !p.O.EvaluateAutoRefreshChange(repA, tA, true));
-            p.O.MarkManualSelectionForTest(repA, tA);
+                p.EvaluateAutoRefreshChange(repA, tA, false)
+                && !p.EvaluateAutoRefreshChange(repA, tA, true));
+            p.MarkManualSelectionForTest(repA, tA);
             Check("Auto-refresh preserves manual selection until a newer export arrives",
-                !p.O.EvaluateAutoRefreshChange(repA, tA, true)
-                && p.O.EvaluateAutoRefreshChange(repB, tB, true));
+                !p.EvaluateAutoRefreshChange(repA, tA, true)
+                && p.EvaluateAutoRefreshChange(repB, tB, true));
             Check("3-second auto-refresh timer stays stopped when panel is offscreen/hidden",
-                !p.O.OsuPollActiveForTest);
+                !p.OsuPollActiveForTest);
 
             st.NavExpanded = false;
             p.Relayout();
@@ -1428,7 +1427,7 @@ namespace Pour
             SavePage(p, Path.Combine(dir, "osu-light.png"), NavPage.Osu);
 
             p.ApplyTheme(ThemeMode.Dark);
-            p.O.SetReplayForTest(new OsuReplay
+            p.SetReplayForTest(new OsuReplay
             {
                 FilePath = @"C:\osu!\Replays\TaikoMap.osr",
                 GameMode = 1,
@@ -1439,7 +1438,7 @@ namespace Pour
 
             // osu! Download view: empty, then with rows
             st.OsuView = "download";
-            p.O.SetInstallsLineForTest("lazer running  ·  stable found");
+            p.SetInstallsLineForTest("lazer running  ·  stable found");
             SavePage(p, Path.Combine(dir, "osu-get-empty.png"), NavPage.Osu);
             js.Add(new Job { Url = "https://osu.ppy.sh/beatmapsets/2282701", Osu = OsuLink.Parse("https://osu.ppy.sh/beatmapsets/2282701"), Title = "Take Us To Vegas - For The Love Of The Game (Nightcore & Cut Ver.)", State = JobState.Running, Progress = 0.44, Phase = "Downloading from Catboy" });
             js.Add(new Job { Url = "https://osu.ppy.sh/b/129891", Osu = OsuLink.Parse("https://osu.ppy.sh/b/129891"), Title = "xi - FREEDOM DiVE", State = JobState.Done, Note = "Sent to lazer" });
@@ -1447,11 +1446,11 @@ namespace Pour
             js.Add(new Job { Url = "https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view", Osu = OsuLink.Parse("https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view", true), State = JobState.Failed, Error = "That link didn't give a skin file" });
             js.Add(new Job { Url = "https://osu.ppy.sh/s/1", Osu = OsuLink.Parse("https://osu.ppy.sh/s/1"), Title = "Kenji Ninuma - DISCO PRINCE", State = JobState.Done, HeldPath = "x", Note = "Waiting for you to open osu!" });
             js.Reverse();
-            p.O.SetOsuLinkForTest("https://osu.ppy.sh/beatmapsets/2282701#osu/4867578");
+            p.SetOsuLinkForTest("https://osu.ppy.sh/beatmapsets/2282701#osu/4867578");
             SavePage(p, Path.Combine(dir, "osu-get-list.png"), NavPage.Osu);
             p.SetUrl("https://osu.ppy.sh/b/75");
-            Check("a copied map link stays on the Download view", p.O.OsuLinkForTest == "https://osu.ppy.sh/b/75");
-            Check("Download view never runs the replay poll", !p.O.OsuPollActiveForTest);
+            Check("a copied map link stays on the Download view", p.OsuLinkForTest == "https://osu.ppy.sh/b/75");
+            Check("Download view never runs the replay poll", !p.OsuPollActiveForTest);
             p.ApplyTheme(ThemeMode.Light);
             SavePage(p, Path.Combine(dir, "osu-get-light.png"), NavPage.Osu);
             p.ApplyTheme(ThemeMode.Dark);

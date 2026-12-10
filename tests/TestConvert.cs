@@ -23,7 +23,7 @@ namespace Pour
                 if (Directory.Exists(path)) Directory.Delete(path, true);
                 else if (File.Exists(path)) File.Delete(path);
             };
-            OsuUi.CvScanOff = true;           // never walk the real skin folders
+            PourPanel.CvScanOff = true;           // never walk the real skin folders
         }
 
         static void ConvertTests(string dir)
@@ -569,13 +569,13 @@ namespace Pour
             p.SwitchPageForTest(NavPage.Osu);
             p.Show();
             Application.DoEvents();
-            p.O.CvSetLibraryForTest(library, skins);
+            p.CvSetLibraryForTest(library, skins);
             void Draw() { p.Relayout(); using (var b = new Bitmap(p.Width, p.Height)) p.PaintForTest(b); }
             void Shot(string file) { Draw(); SavePage(p, Path.Combine(dir, file + ".png"), NavPage.Osu); }
             void Click(string key) { Draw(); p.ClickForTest(key); Draw(); }
             TextBox NameBox() => p.Controls.OfType<TextBox>().FirstOrDefault(b => b.Visible);
 
-            Check("Convert never runs the replay poll", !p.O.OsuPollActiveForTest);
+            Check("Convert never runs the replay poll", !p.OsuPollActiveForTest);
             foreach (bool wide in new[] { false, true })
             {
                 st.NavExpanded = wide;
@@ -589,75 +589,75 @@ namespace Pour
 
             Shot("cv-empty");
             Check("nothing picked: Convert is off", p.HitForTest("cvgo").IsEmpty && NameBox() == null);
-            p.O.CvSetTargetsForTest(library.First(e => e.Name == "WhiteCat 2.1"));
+            p.CvSetTargetsForTest(library.First(e => e.Name == "WhiteCat 2.1"));
             Draw();
             Check("one skin shows the name box", NameBox() != null && p.HitForTest("cvgo").IsEmpty);
-            p.O.CvSetSlotForTest(SkinPart.Hitsounds, sounds.Dir, sounds.Name);
-            p.O.CvSetSlotForTest(SkinPart.Cursor, library[3].Path, library[3].Name);
+            p.CvSetSlotForTest(SkinPart.Hitsounds, sounds.Dir, sounds.Name);
+            p.CvSetSlotForTest(SkinPart.Cursor, library[3].Path, library[3].Name);
             Draw();
             Check("with a change picked Convert is on", !p.HitForTest("cvgo").IsEmpty);
             Shot("cv-mix");
 
             Click("cvgroup1"); Click("cvgroup1");
-            p.O.CvOpenGroupForTest(0, true);
+            p.CvOpenGroupForTest(0, true);
             Click("cvmutecombo");
-            Check("a tweak chip turns on", p.O.CvTweaksForTest.MuteComboBreak);
+            Check("a tweak chip turns on", p.CvTweaksForTest.MuteComboBreak);
             Click("cvnotrail");     // closed group: nothing to click yet
-            p.O.CvOpenGroupForTest(2, true);
+            p.CvOpenGroupForTest(2, true);
             Click("cvnotrail");
             Click("cvsmooth");
-            Check("remove trail and smooth trail switch each other off", p.O.CvTweaksForTest.SmoothTrail && !p.O.CvTweaksForTest.NoTrail);
+            Check("remove trail and smooth trail switch each other off", p.CvTweaksForTest.SmoothTrail && !p.CvTweaksForTest.NoTrail);
             Click("cvexpand2");
-            Check("grow on click: Keep, On, Off", p.O.CvTweaksForTest.CursorExpand == TriState.Off);
-            p.O.CvTweaksForTest.GainDb = -4;
-            p.O.CvTweaksForTest.CursorPercent = 130;
-            p.O.CvTweaksForTest.Combo[0] = Color.HotPink;
-            p.O.CvTweaksForTest.SliderBorder = Color.White;
+            Check("grow on click: Keep, On, Off", p.CvTweaksForTest.CursorExpand == TriState.Off);
+            p.CvTweaksForTest.GainDb = -4;
+            p.CvTweaksForTest.CursorPercent = 130;
+            p.CvTweaksForTest.Combo[0] = Color.HotPink;
+            p.CvTweaksForTest.SliderBorder = Color.White;
             Shot("cv-mix-audio-cursor");
             int top = p.HitForTest("cvgroup0").Y;
-            for (int i = 0; i < 5; i++) p.O.CvOpenGroupForTest(i, true);
+            for (int i = 0; i < 5; i++) p.CvOpenGroupForTest(i, true);
             Draw();
-            Check("the Mix list scrolls when groups are open", p.O.CvMaxScrollForTest > 0);
-            p.O.CvScrollForTest(330);
+            Check("the Mix list scrolls when groups are open", p.CvMaxScrollForTest > 0);
+            p.CvScrollForTest(330);
             Shot("cv-mix-scrolled");
-            Check("scrolled controls can't be clicked outside the list", new[] { "cvtarget", "cvslot1", "cvgroup0" }.All(k => p.HitForTest(k).IsEmpty || p.O.CvListForTest.Contains(p.HitForTest(k))));
-            p.O.CvScrollForTest(10000);
+            Check("scrolled controls can't be clicked outside the list", new[] { "cvtarget", "cvslot1", "cvgroup0" }.All(k => p.HitForTest(k).IsEmpty || p.CvListForTest.Contains(p.HitForTest(k))));
+            p.CvScrollForTest(10000);
             Draw();
             Shot("cv-mix-bottom");
             Click("cvstrip");
-            Check("slim down chip works at the bottom", p.O.CvTweaksForTest.StripModes);
+            Check("slim down chip works at the bottom", p.CvTweaksForTest.StripModes);
             Click("cvmode1");
-            Check("Replace in place is remembered", st.CvInPlace && Settings.Load(ini).CvInPlace && p.O.CvRequestForTest.InPlace);
+            Check("Replace in place is remembered", st.CvInPlace && Settings.Load(ini).CvInPlace && p.CvRequestForTest.InPlace);
             Check("replacing in place has no name box", NameBox() == null);
             Shot("cv-inplace");
             Click("cvmode0");
             Click("cvosk");
             Check("outputs are remembered", !st.CvInPlace && st.CvOsk && Settings.Load(ini).CvOsk && Settings.Load(ini).CvStable);
             Click("cvosk");
-            var request = p.O.CvRequestForTest;
+            var request = p.CvRequestForTest;
             Check("stable found: a new copy goes there", request.ToStable && !request.ToOsk && request.StableSkinsDir == skins);
-            p.O.CvSetLibraryForTest(library, null);
-            request = p.O.CvRequestForTest;
+            p.CvSetLibraryForTest(library, null);
+            request = p.CvRequestForTest;
             Check("no stable: .osk instead", !request.ToStable && request.ToOsk && request.OskDir == Path.Combine(tmp, "downloads", "osu", "skins"));
-            p.O.CvSetLibraryForTest(library, skins);
+            p.CvSetLibraryForTest(library, skins);
             Click("cvreset");
-            Check("Reset clears every tweak", !p.O.CvTweaksForTest.Any && p.O.CvRequestForTest.Slots.Count == 2);
-            for (int i = 0; i < 5; i++) p.O.CvOpenGroupForTest(i, false);
-            p.O.CvScrollForTest(0);
+            Check("Reset clears every tweak", !p.CvTweaksForTest.Any && p.CvRequestForTest.Slots.Count == 2);
+            for (int i = 0; i < 5; i++) p.CvOpenGroupForTest(i, false);
+            p.CvScrollForTest(0);
 
-            p.O.CvSetTargetsForTest(library[0], library[1], library[2]);
+            p.CvSetTargetsForTest(library[0], library[1], library[2]);
             Draw();
             Check("a batch has no name box", NameBox() == null && !p.HitForTest("cvgo").IsEmpty);
             Shot("cv-batch");
 
-            p.O.CvSetBusyForTest(true, "2/3 · Packing .osk…", 0.55);
+            p.CvSetBusyForTest(true, "2/3 · Packing .osk…", 0.55);
             Draw();
             Check("while converting only Cancel and the tabs work", p.HitForTest("cvtarget").IsEmpty && p.HitForTest("cvslot1").IsEmpty && p.HitForTest("cvgo").IsEmpty && !p.HitForTest("cvcancel").IsEmpty);
             Shot("cv-busy");
-            p.O.CvSetBusyForTest(false);
+            p.CvSetBusyForTest(false);
 
             // a real run through the button
-            p.O.CvSetTargetsForTest(library.First(e => e.Name == "yugen"));
+            p.CvSetTargetsForTest(library.First(e => e.Name == "yugen"));
             Click("cvgo");
             var until = DateTime.Now.AddSeconds(30);
             do { Application.DoEvents(); Thread.Sleep(10); Draw(); } while (p.HitForTest("cvuse").IsEmpty && DateTime.Now < until);
@@ -669,19 +669,19 @@ namespace Pour
             Check("Use in Render picks the new skin and switches tab", st.OsuSkin == "yugen [Mix]" && st.OsuView == "render");
             st.OsuView = "convert";
             p.SwitchPageForTest(NavPage.Osu);
-            p.O.CvSetResultsForTest(new List<ConvertResult> { new ConvertResult { Name = "Seoul v9", Error = "The skin folder is in use. Switch to another skin in osu! and try again." } });
+            p.CvSetResultsForTest(new List<ConvertResult> { new ConvertResult { Name = "Seoul v9", Error = "The skin folder is in use. Switch to another skin in osu! and try again." } });
             Shot("cv-failed");
             Click("cvback");
 
             // drag and drop, folders
-            Check("a whole Skins folder is not taken for one skin", !OsuUi.CvLooksLikeSkin(skins) && OsuUi.CvLooksLikeSkin(library[0].Path));
-            var drop = OsuUi.CvDroppable(new[] { library[0].Path, skins, Path.Combine(tmp, "missing.osk"), ini });
+            Check("a whole Skins folder is not taken for one skin", !PourPanel.CvLooksLikeSkin(skins) && PourPanel.CvLooksLikeSkin(library[0].Path));
+            var drop = PourPanel.CvDroppable(new[] { library[0].Path, skins, Path.Combine(tmp, "missing.osk"), ini });
             Check("only skins can be dropped", drop.SequenceEqual(new[] { library[0].Path }));
 
             Click("cvtab1");
             Check("Presets tab has its own name box", NameBox() != null && !p.HitForTest("cvpreset" + sounds.Id).IsEmpty);
             Shot("cv-presets-empty-source");
-            p.O.CvSetPresetSourceForTest(library[1]);
+            p.CvSetPresetSourceForTest(library[1]);
             Click("cvpart" + (int)SkinPart.Cursor);
             Shot("cv-presets");
             int count = OsuSkinPresetStore.List().Count;
@@ -690,7 +690,7 @@ namespace Pour
             do { Application.DoEvents(); Thread.Sleep(10); Draw(); } while (p.HitForTest("cvsave").IsEmpty && DateTime.Now < until);
             Check("Save makes a preset", OsuSkinPresetStore.List().Count == count + 1);
             Click("cvpreset" + sounds.Id);
-            Check("clicking a preset puts it into Mix", p.O.CvRequestForTest.Slots[SkinPart.Hitsounds].Path == sounds.Dir && !p.HitForTest("cvtarget").IsEmpty);
+            Check("clicking a preset puts it into Mix", p.CvRequestForTest.Slots[SkinPart.Hitsounds].Path == sounds.Dir && !p.HitForTest("cvtarget").IsEmpty);
 
             Click("cvtab2");
             Shot("cv-backups-empty");
@@ -707,8 +707,8 @@ namespace Pour
                 p.ApplyTheme(mode);
                 string tag = mode == ThemeMode.Oled ? "oled" : "light";
                 Click("cvtab0");
-                p.O.CvOpenGroupForTest(3, true);
-                p.O.CvTweaksForTest.Combo[1] = Color.Gold;
+                p.CvOpenGroupForTest(3, true);
+                p.CvTweaksForTest.Combo[1] = Color.Gold;
                 Shot("cv-mix-" + tag);
                 Click("cvtab1");
                 Shot("cv-presets-" + tag);
@@ -722,35 +722,35 @@ namespace Pour
             p.ApplyTheme(ThemeMode.Dark);
             foreach (var old in OsuSkinPresetStore.List()) OsuSkinPresetStore.Delete(old);
             Click("cvtab0");
-            for (int i = 0; i < 5; i++) p.O.CvOpenGroupForTest(i, false);
-            p.O.CvScrollForTest(0);
-            p.O.CvTweaksForTest.CopyFrom(new TweakSet());
-            foreach (var part in OsuSkinManifest.Parts) p.O.CvClearSlotForTest(part);
-            p.O.CvSetTargetsForTest();
+            for (int i = 0; i < 5; i++) p.CvOpenGroupForTest(i, false);
+            p.CvScrollForTest(0);
+            p.CvTweaksForTest.CopyFrom(new TweakSet());
+            foreach (var part in OsuSkinManifest.Parts) p.CvClearSlotForTest(part);
+            p.CvSetTargetsForTest();
             Draw();
             Check("nothing mixed: Save preset is off", p.HitForTest("cvsavemix").IsEmpty);
-            p.O.CvSetSlotForTest(SkinPart.Hitsounds, library[2].Path, library[2].Name);
-            p.O.CvSetSlotForTest(SkinPart.Cursor, library[3].Path, library[3].Name);
-            p.O.CvTweaksForTest.HideLighting = true;
+            p.CvSetSlotForTest(SkinPart.Hitsounds, library[2].Path, library[2].Name);
+            p.CvSetSlotForTest(SkinPart.Cursor, library[3].Path, library[3].Name);
+            p.CvTweaksForTest.HideLighting = true;
             Draw();
             Check("a mix can be saved without picking a target", !p.HitForTest("cvsavemix").IsEmpty && p.HitForTest("cvgo").IsEmpty);
-            Check("Save preset and Convert sit side by side", p.O.CvMixNameForTest == "My mix");
-            p.O.CvSetTargetsForTest(library[4]);
+            Check("Save preset and Convert sit side by side", p.CvMixNameForTest == "My mix");
+            p.CvSetTargetsForTest(library[4]);
             Draw();
             Check("the two bar buttons don't overlap", !p.HitForTest("cvgo").IsEmpty && p.HitForTest("cvsavemix").Right <= p.HitForTest("cvgo").X);
-            p.O.CvSaveMixForTest("Evening mix");
+            p.CvSaveMixForTest("Evening mix");
             var done2 = DateTime.Now.AddSeconds(30);
-            while (p.O.CvSavingForTest && DateTime.Now < done2) { Application.DoEvents(); Thread.Sleep(10); }
+            while (p.CvSavingForTest && DateTime.Now < done2) { Application.DoEvents(); Thread.Sleep(10); }
             var made = OsuSkinPresetStore.List().SingleOrDefault();
             Check("Save preset stores the mix", made != null && made.Mix && made.Name == "Evening mix" && made.Tweaks.HideLighting);
             Shot("cv-mix-saved");
-            p.O.CvTweaksForTest.CopyFrom(new TweakSet { Hide300 = true });
-            foreach (var part in OsuSkinManifest.Parts) p.O.CvClearSlotForTest(part);
-            p.O.CvSetSlotForTest(SkinPart.Interface, library[0].Path, library[0].Name);
+            p.CvTweaksForTest.CopyFrom(new TweakSet { Hide300 = true });
+            foreach (var part in OsuSkinManifest.Parts) p.CvClearSlotForTest(part);
+            p.CvSetSlotForTest(SkinPart.Interface, library[0].Path, library[0].Name);
             Click("cvtab1");
             Shot("cv-presets-mix");
             Click("cvpreset" + made.Id);
-            var restored = p.O.CvRequestForTest;
+            var restored = p.CvRequestForTest;
             Check("using a saved mix brings back its picks and tweaks, and nothing else",
                 restored.Slots.Count == 2 && restored.Slots.ContainsKey(SkinPart.Hitsounds) && restored.Slots[SkinPart.Cursor].Path == made.Dir
                 && restored.Tweaks.HideLighting && !restored.Tweaks.Hide300);
@@ -781,9 +781,9 @@ namespace Pour
             st.OsuView = "convert";
             p.SwitchPageForTest(NavPage.Osu);
             Click("cvtab0");
-            p.O.CvSetTargetsForTest(library.First(e => e.Name == "Seoul v9"));
+            p.CvSetTargetsForTest(library.First(e => e.Name == "Seoul v9"));
             Click("cvgo");
-            var run = p.O.CvRunForTest;
+            var run = p.CvRunForTest;
             p.Hide();
             Check("hiding Pour doesn't cancel a conversion", run != null && !run.IsCancellationRequested && p.ConvertProgress >= 0);
             var wait = DateTime.Now.AddSeconds(30);
@@ -797,9 +797,9 @@ namespace Pour
             Click("cvback");
 
             // exiting is different: that stops it and leaves no half made skin
-            p.O.CvSetTargetsForTest(library.First(e => e.Name == "Rafis HDDT"));
+            p.CvSetTargetsForTest(library.First(e => e.Name == "Rafis HDDT"));
             Click("cvgo");
-            run = p.O.CvRunForTest;
+            run = p.CvRunForTest;
             app.LastConvertNotice = null;
             p.StopConvert();
             bool stopped = run != null && run.IsCancellationRequested;
@@ -808,7 +808,7 @@ namespace Pour
             Check("exiting cancels a conversion cleanly", stopped && p.ConvertProgress < 0 && !Directory.GetDirectories(skins).Any(d => Path.GetFileName(d).StartsWith(".pour")));
 
             p.Hide();
-            Check("hiding Pour leaves nothing polling or playing", !p.O.OsuPollActiveForTest && !OsuSkinAudio.IsPlaying);
+            Check("hiding Pour leaves nothing polling or playing", !p.OsuPollActiveForTest && !OsuSkinAudio.IsPlaying);
             p.Dispose();
             Theme.SetMode(ThemeMode.Dark);
             Theme.SetAccent(Theme.DefaultAccent);

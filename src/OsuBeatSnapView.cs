@@ -15,7 +15,7 @@ using Timer = System.Windows.Forms.Timer;
 namespace Pour
 {
     // the BeatSnap tab of the osu! page: pick a map, change its speed and difficulty, make the new difficulty
-    sealed partial class OsuUi
+    partial class PourPanel
     {
         const string GOpenLink = "", GLock = "", GUnlock = "";
 
@@ -38,7 +38,7 @@ namespace Pour
         Timer bsStarTimer;
         BsWatcher bsWatch;
         BsClient bsSource;          // where the picked map lives: stable (Songs folder), lazer (staged copy) or a file
-        bool bsTriedLatest, bsHelperLater, bsSetBusy;
+        bool bsTriedLatest, bsSetBusy;
         internal BsLink? BsLinkOverride { get; set; }     // tests: show a state without a game
         BsLink BsLinkNow => BsLinkOverride ?? bsWatch?.Link ?? BsLink.Waiting;
 
@@ -100,7 +100,40 @@ namespace Pour
         }
 
         bool BsLinkBusy => bsWatch != null && OsuBeatSnapView && bsWatch.Link == BsLink.LazerStarting;
-        bool BsAskHelper => BsLinkNow == BsLink.LazerNeedsHelper && !bsHelperLater;
+        // the Download tosu banner: until tosu is here, unless osu! stable (which needs no helper) is what is followed
+        bool BsAskHelper => !BsTosuInstaller.Ready && BsLinkNow != BsLink.Stable && BsLinkNow != BsLink.StableError;
+
+        // tosu was downloaded, removed or failed (any thread): once it is here the watcher starts it right away
+        void TosuChanged() => BsPost(() => { if (BsTosuInstaller.Ready) bsWatch?.Retry(); Invalidate(); });
+
+        // Download / Retry, or the progress while it works. Settings and the BeatSnap banner share it
+        void TosuButton(Graphics g, Rectangle r, string key, string label = "Download")
+        {
+            var ph = BsTosuInstaller.Phase;
+            if (ph == TosuPhase.Downloading)
+            {
+                Theme.Fill(g, r, Theme.Field, S(7));
+                Edge(g, r, S(7));
+                TextRenderer.DrawText(g, BsTosuInstaller.Percent >= 0 ? BsTosuInstaller.Percent + "%" : "…", fSmall, r, Theme.Dim, C);
+            }
+            else SmallButton(g, r, ph == TosuPhase.Failed ? "Retry" : label, key, BsTosuInstaller.Download);
+        }
+
+        // Settings row: Download tosu / progress / Installed + Remove
+        void PaintTosuRow(Graphics g, Rectangle r)
+        {
+            var ph = BsTosuInstaller.Phase;
+            bool installed = BsTosuInstaller.IsInstalled, failed = ph == TosuPhase.Failed;
+            string sub = ph == TosuPhase.Downloading ? "Downloading tosu…" + (BsTosuInstaller.Percent >= 0 ? " " + BsTosuInstaller.Percent + "%" : "")
+                : ph == TosuPhase.Removing ? "Removing…" : failed ? BsTosuInstaller.Error : installed ? "Installed" : "Requires tosu (~50 MB), not installed";
+            RowText(g, r, "Live beatmap detection", failed ? "" : sub, S(92));
+            if (failed) TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(106), S(17)), Theme.Red, LPath);
+            var btn = new Rectangle(r.Right - S(84), r.Y + S(7), S(72), S(28));
+            if (installed && ph != TosuPhase.Downloading && ph != TosuPhase.Removing)
+                SmallButton(g, btn, "Remove", "tosuremove", () => BsTosuInstaller.Remove(() => bsWatch?.StopHelper()));
+            else if (ph == TosuPhase.Removing) { Theme.Fill(g, btn, Theme.Field, S(7)); Edge(g, btn, S(7)); TextRenderer.DrawText(g, "…", fSmall, btn, Theme.Dim, C); }
+            else TosuButton(g, btn, "tosudownload");
+        }
 
         internal void ShowBeatSnapResults() => ShowOsuView("beatsnap");
 
@@ -280,7 +313,7 @@ namespace Pour
                 {
                     string songs = BsSongs;
                     if (songs != null) d.InitialDirectory = songs;
-                    var res = WhilePicking(() => d.ShowDialog(p));
+                    var res = WhilePicking(() => d.ShowDialog(this));
                     Activate();
                     if (res == DialogResult.OK) BsOpen(d.FileName);
                 }
@@ -296,7 +329,7 @@ namespace Pour
                 {
                     string songs = BsSongs;
                     if (songs != null) d.SelectedPath = songs;
-                    var res = WhilePicking(() => d.ShowDialog(p));
+                    var res = WhilePicking(() => d.ShowDialog(this));
                     Activate();
                     if (res == DialogResult.OK) BsOpen(d.SelectedPath);
                 }
@@ -416,7 +449,7 @@ namespace Pour
             bool live = link == BsLink.Stable || link == BsLink.Lazer;
             Color dot = live ? Theme.Green : link == BsLink.LazerStarting || link == BsLink.LazerNeedsHelper ? Theme.Accent : link == BsLink.LazerNoTosu || link == BsLink.StableError ? Theme.Red : Theme.Dim;
             string detail = live ? "following song select" : link == BsLink.Waiting ? "start osu!, or Browse for a map"
-                : link == BsLink.LazerNeedsHelper ? "needs a helper to follow it" : bsWatch?.Text ?? "";
+                : link == BsLink.LazerNeedsHelper ? "needs tosu to follow it" : bsWatch?.Text ?? "";
             int tw = TextRenderer.MeasureText(g, word, fSmall, Size.Empty, Measure).Width;
             var pill = new Rectangle(CX, S(51), S(34) + tw, S(22));
             Theme.Fill(g, pill, hover == "bslink" ? Theme.CardHover : Theme.Card, pill.Height / 2f);
@@ -426,27 +459,33 @@ namespace Pour
             TextRenderer.DrawText(g, detail, fSmall, new Rectangle(pill.Right + S(8), pill.Y, CW - pill.Width - S(10), pill.Height),
                 link == BsLink.LazerNoTosu || link == BsLink.StableError ? Theme.Red : Theme.Dim, L);
             string tip = link == BsLink.Waiting ? "BeatSnap follows the map you pick in osu! song select. Start osu! stable or osu!lazer"
-                : link == BsLink.LazerNoTosu ? "osu!lazer is read through a helper (tosu) that couldn't be started. Click to try again"
-                : link == BsLink.LazerStarting ? "The helper that reads osu!lazer is being set up (about 50 MB, once)"
-                : link == BsLink.LazerNeedsHelper ? "BeatSnap needs a small helper (tosu) to follow osu!lazer. Click to see"
+                : link == BsLink.LazerNoTosu ? "osu!lazer is read through tosu, which couldn't be started. Click to try again"
+                : link == BsLink.LazerStarting ? "tosu, the reader for osu!lazer, is starting"
+                : link == BsLink.LazerNeedsHelper ? "BeatSnap needs tosu (about 50 MB) to follow osu!lazer. Download it below or in Settings"
                 : "Connected. Pick a map in song select and it appears here";
-            AddHit(new Rectangle(pill.X, pill.Y, CW, pill.Height), "bslink", link == BsLink.LazerNoTosu ? () => { bsWatch?.Retry(); Invalidate(); }
-                : link == BsLink.LazerNeedsHelper ? () => { bsHelperLater = false; Invalidate(); } : (Action)null, null, tip);
+            AddHit(new Rectangle(pill.X, pill.Y, CW, pill.Height), "bslink", link == BsLink.LazerNoTosu ? () => { bsWatch?.Retry(); Invalidate(); } : (Action)null, null, tip);
         }
 
-        // osu!lazer is running but its helper isn't here: it is only downloaded if the player says so
+        // a slim banner while tosu isn't installed: osu!lazer can't be followed without it, everything else works
         int PaintBsHelper(Graphics g, int y)
         {
-            var card = new Rectangle(CX, y, CW, S(160));
+            var ph = BsTosuInstaller.Phase;
+            bool failed = ph == TosuPhase.Failed, busy = ph == TosuPhase.Downloading;
+            var card = new Rectangle(CX, y, CW, S(58));
             Theme.Fill(g, card, Theme.Card, S(10));
-            Theme.Stroke(g, card, Theme.Accent, S(10), Math.Max(1, s));
-            TextRenderer.DrawText(g, "osu!lazer needs a helper", fBold, new Rectangle(card.X + S(14), card.Y + S(10), card.Width - S(28), S(22)), Theme.Text, L);
-            TextRenderer.DrawText(g, "To follow the map you pick in lazer, BeatSnap needs tosu, a small reader program. It must be downloaded once " +
-                "(about 50 MB, from GitHub) and then runs hidden. Without it you can still Browse or drop a map.", fSmall,
-                new Rectangle(card.X + S(14), card.Y + S(36), card.Width - S(28), S(72)), Theme.Sub, LWrap);
-            var go = new Rectangle(card.X + S(14), card.Bottom - S(46), card.Width - S(28) - S(96), S(34));
-            Button(g, go, "Download helper (50 MB)", GDownload, "bshelperyes", () => { bsWatch?.AllowDownload(); Invalidate(); }, true);
-            Button(g, new Rectangle(go.Right + S(8), go.Y, S(88), go.Height), "Not now", null, "bshelperno", () => { bsHelperLater = true; Invalidate(); }, false, true, true, true);
+            Theme.Stroke(g, card, failed ? Theme.Red : Theme.Border, S(10), Math.Max(1, s));
+            string title = busy ? "Downloading tosu…" + (BsTosuInstaller.Percent >= 0 ? " " + BsTosuInstaller.Percent + "%" : "") : failed ? "Couldn't get tosu" : "Live beatmap detection requires tosu";
+            string sub = failed ? BsTosuInstaller.Error : "~50 MB. Everything else works without it";
+            var text = new Rectangle(card.X + S(14), card.Y, card.Width - S(14) - S(116), S(58));
+            TextRenderer.DrawText(g, title, fBold, new Rectangle(text.X, card.Y + S(8), text.Width, S(22)), Theme.Text, L);
+            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(text.X, card.Y + S(30), text.Width, S(18)), failed ? Theme.Red : Theme.Sub, L);
+            if (busy)
+            {
+                var bar = new Rectangle(card.X + S(14), card.Bottom - S(6), card.Width - S(28), S(2));
+                Theme.Fill(g, bar, Theme.Field, S(1));
+                if (BsTosuInstaller.Percent > 0) Theme.Fill(g, new Rectangle(bar.X, bar.Y, bar.Width * BsTosuInstaller.Percent / 100, bar.Height), Theme.Accent, S(1));
+            }
+            TosuButton(g, new Rectangle(card.Right - S(116), card.Y + (card.Height - S(28)) / 2, S(104), S(28)), "bstosu", "Download tosu");
             return card.Bottom;
         }
 
@@ -933,7 +972,6 @@ namespace Pour
         internal void BsOpenAsyncForTest(string path) => BsOpen(path);
         internal double BsOldStarsForTest => bsOldStars;
         internal int CvBarHForTest => CvBarH;
-        internal bool BsHelperLaterForTest => bsHelperLater;
         internal List<BsDiff> BsDiffsForTest => bsDiffs;
         internal void BsDiffClickForTest() => BsDiffClick(Rectangle.Empty);
         internal void BsSetFilesFolderForTest(string f) { }

@@ -16,7 +16,7 @@ namespace Pour
 
     enum OsuKind { None, Map, Skin, Browser }
 
-    sealed class OsuLink : IOsuLink
+    sealed class OsuLink
     {
         public OsuKind Kind;
         public long SetId, BeatmapId;
@@ -24,12 +24,6 @@ namespace Pour
         public string DirectUrl;     // skins: the address of the file itself
         public string GitHubApi;     // skins: a release page, the file is looked up first
         public string Host = "";
-        string IOsuLink.Url => Url;
-        bool IOsuLink.IsBrowser => Kind == OsuKind.Browser;
-        bool IOsuLink.IsSkin => Kind == OsuKind.Skin;
-        bool IOsuLink.IsMap => Kind == OsuKind.Map;
-        string IOsuLink.BrowserName => BrowserHostName(Host);
-
 
         static readonly Regex SetRx = new Regex(@"^/(?:beatmapsets|s)/(\d{1,12})(?:/|$)", RegexOptions.IgnoreCase);
         static readonly Regex MapRx = new Regex(@"^/(?:beatmaps|b)/(\d{1,12})(?:/|$)", RegexOptions.IgnoreCase);
@@ -340,6 +334,7 @@ namespace Pour
         public string HeldPath;            // the file is waiting for osu! to be opened
     }
 
+    sealed class OsuDelivered { public string HeldPath, Note; }
 
     enum LazerStep { Send, Launch, Hold }
 

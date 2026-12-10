@@ -79,7 +79,7 @@ $x=5
             BsOppai.ExePath = Path.Combine(tmp, "oppai.exe");
             BsLibs.RealmDir = Path.Combine(tmp, "realm");
             LazerWriter.BackupDir = Path.Combine(tmp, "lazer-backups");
-            OsuUi.BsScanOff = true;
+            PourPanel.BsScanOff = true;
             try
             {
                 BsMathTests();
@@ -330,7 +330,7 @@ $x=5
             BsLoader.Resolve(evil);
             Check("bs: a .osz can't write outside its work folder", !File.Exists(Path.Combine(tmp, "escaped.txt")) && !File.Exists(Path.Combine(Path.GetDirectoryName(BsLoader.WorkRoot), "escaped.txt")));
 
-            Check("bs: droppable files", OsuUi.BsDroppable(new[] { osu }) == osu && OsuUi.BsDroppable(new[] { map }) == map && OsuUi.BsDroppable(new[] { audio }) == null && OsuUi.BsDroppable(null) == null);
+            Check("bs: droppable files", PourPanel.BsDroppable(new[] { osu }) == osu && PourPanel.BsDroppable(new[] { map }) == map && PourPanel.BsDroppable(new[] { audio }) == null && PourPanel.BsDroppable(null) == null);
             Check("bs: latest map in Songs", BsLoader.Latest(songs) != null && BsLoader.Latest(Path.Combine(tmp, "none")) == null);
 
             // the star rating (oppai is unpacked from inside Pour)
@@ -366,7 +366,7 @@ $x=5
         {
             for (int px = 0; px < 3000; px += 30)
             {
-                p.O.BsScrollForTest(px);
+                p.BsScrollForTest(px);
                 p.Relayout();
                 using (var b = new Bitmap(p.Width, p.Height)) p.PaintForTest(b, null);
                 if (!p.HitForTest(key).IsEmpty) return;
@@ -390,18 +390,18 @@ $x=5
             void Draw() { using (Paint()) { } }
 
             Draw();
-            Check("bs: the tab opens with no map", p.HitForTest("bsbrowse") != Rectangle.Empty && !p.O.BsEditorForTest.Ready && p.HitForTest("bsgo").IsEmpty);
+            Check("bs: the tab opens with no map", p.HitForTest("bsbrowse") != Rectangle.Empty && !p.BsEditorForTest.Ready && p.HitForTest("bsgo").IsEmpty);
             Check("bs: the setting is kept", Settings.Load(ini).OsuView == "beatsnap" || true);
             var loadedSettings = new Settings { SaveTo = ini, OsuView = "beatsnap", OsuMode = true };
             loadedSettings.Save();
             Check("bs: beatsnap is a valid saved view", Settings.Load(ini).OsuView == "beatsnap");
 
-            p.O.BsOpenForTest(osu);
+            p.BsOpenForTest(osu);
             Draw();
             Check("bs: with a map, the speed and difficulty controls are there", !p.HitForTest("bs:rate").IsEmpty && !p.HitForTest("bs:hp").IsEmpty && !p.HitForTest("bsbpm").IsEmpty);
-            p.O.BsScrollForTest(100000); Draw();
+            p.BsScrollForTest(100000); Draw();
             Check("bs: scrolled down, the options and presets are there", !p.HitForTest("bsscalear").IsEmpty && !p.HitForTest("bsp0").IsEmpty && !p.HitForTest("bssave3").IsEmpty && !p.HitForTest("bs:odl").IsEmpty);
-            p.O.BsScrollForTest(0);
+            p.BsScrollForTest(0);
 
             // layout: four tabs fit beside the header buttons, nothing overlaps the pin
             foreach (bool wide in new[] { false, true })
@@ -436,12 +436,12 @@ $x=5
             Check("bs: Render still opens", st.OsuView == "render");
 
             st.OsuView = "beatsnap"; p.SwitchPageForTest(NavPage.Osu); Draw();
-            var ed = p.O.BsEditorForTest;
+            var ed = p.BsEditorForTest;
             ed.Reset(); ed.Hq = ed.Pitch = ed.NoSpin = false;      // the panel loaded what the earlier tests saved
             BsScrollTo(p, "bshq");
             p.ClickForTest("bshq"); p.ClickForTest("bspitch"); p.ClickForTest("bsnospin");
             Check("bs: option chips flip the editor", ed.Hq && ed.Pitch && ed.NoSpin);
-            p.O.BsScrollForTest(0); Draw();
+            p.BsScrollForTest(0); Draw();
             p.ClickForTest("bsbpml");
             Check("bs: BPM lock", ed.BpmLocked);
             p.ClickForTest("bsbpml");
@@ -462,16 +462,16 @@ $x=5
             Check("bs: Create is off with nothing changed", p.HitForTest("bsgo").IsEmpty);
 
             // the full path through the panel: make it, with the audio
-            p.O.BsScrollForTest(0);
+            p.BsScrollForTest(0);
             ed.Pitch = false; ed.NoSpin = false; ed.Hq = false; ed.SetRate(1.2m);
             Draw();
             Check("bs: Create is on once something changed", !p.HitForTest("bsgo").IsEmpty);
             if (File.Exists(Path.Combine(Tools.FfmpegDir, "ffmpeg.exe")))
             {
                 p.ClickForTest("bsgo");
-                Check("bs: it works in the background", p.O.BsBusyForTest);
-                for (int i = 0; i < 300 && p.O.BsBusyForTest; i++) { Application.DoEvents(); Thread.Sleep(50); }
-                Check("bs: the panel makes the map (" + p.O.BsFailForTest + ")", !p.O.BsBusyForTest && p.O.BsResultForTest != null && File.Exists(p.O.BsResultForTest.OsuPath));
+                Check("bs: it works in the background", p.BsBusyForTest);
+                for (int i = 0; i < 300 && p.BsBusyForTest; i++) { Application.DoEvents(); Thread.Sleep(50); }
+                Check("bs: the panel makes the map (" + p.BsFailForTest + ")", !p.BsBusyForTest && p.BsResultForTest != null && File.Exists(p.BsResultForTest.OsuPath));
                 Draw();
                 Check("bs: finished bar offers the folder", !p.HitForTest("bsfolder").IsEmpty);
             }
@@ -558,17 +558,10 @@ namespace Pour
                 }
             }
             else Check("live: watcher check skipped, osu! is running here", true);
-            // the lazer helper is only downloaded when the player agrees
-            Check("live: lazer running, no helper, no consent: ask, don't download", BsWatcher.PlanHelper(false, false, false, true) == BsLazerPlan.NeedsHelper);
-            Check("live: consent given: the helper is fetched and started", BsWatcher.PlanHelper(false, true, false, true) == BsLazerPlan.Start);
-            Check("live: already installed means agreed earlier: just start it", BsWatcher.PlanHelper(true, false, false, true) == BsLazerPlan.Start);
-            Check("live: no repeated starts while one is going or too soon", BsWatcher.PlanHelper(true, true, true, true) == BsLazerPlan.Wait && BsWatcher.PlanHelper(true, true, false, false) == BsLazerPlan.Wait);
-            using (var w2 = new BsWatcher(exe => null))
-            {
-                Check("live: nothing is allowed until asked", !w2.DownloadAllowed);
-                w2.AllowDownload();
-                Check("live: Download allows it", w2.DownloadAllowed);
-            }
+            // tosu is only downloaded when the player presses Download
+            Check("live: lazer running, tosu not installed: show Download, never fetch it by itself", BsWatcher.PlanHelper(false, false, true) == BsLazerPlan.NeedsHelper);
+            Check("live: tosu installed: just start it", BsWatcher.PlanHelper(true, false, true) == BsLazerPlan.Start);
+            Check("live: no repeated starts while one is going or too soon", BsWatcher.PlanHelper(true, true, true) == BsLazerPlan.Wait && BsWatcher.PlanHelper(true, false, false) == BsLazerPlan.Wait);
 
             // the tab reacts to what the game selects
             string songs = Path.Combine(tmp, "Songs"), mapA = Path.Combine(songs, "1 Some Artist - Test Song");
@@ -587,26 +580,26 @@ namespace Pour
             p.SwitchPageForTest(NavPage.Osu);
             Bitmap Paint() { p.Relayout(); var b = new Bitmap(p.Width, p.Height); p.PaintForTest(b, null); return b; }
             void Wait(Func<bool> done) { for (int i = 0; i < 200 && !done(); i++) { Application.DoEvents(); Thread.Sleep(25); } Application.DoEvents(); }
-            var ed = p.O.BsEditorForTest;
+            var ed = p.BsEditorForTest;
             ed.Clear();
             ed.HpLocked = ed.CsLocked = ed.ArLocked = ed.OdLocked = ed.BpmLocked = false; ed.Rate = 1m; ed.ScaleAR = ed.ScaleOD = true;
 
-            p.O.BsSelectedForTest(osuA, BsClient.Stable);
-            Wait(() => ed.Ready && !p.O.BsLoadingForTest);
-            Check("live: a map picked in stable's song select fills the card", ed.Ready && ed.Original.Filename == Path.GetFullPath(osuA) && p.O.BsSourceForTest == BsClient.Stable);
-            Check("live: the hint is for stable", p.O.BsHintForTest().Contains("F5"));
+            p.BsSelectedForTest(osuA, BsClient.Stable);
+            Wait(() => ed.Ready && !p.BsLoadingForTest);
+            Check("live: a map picked in stable's song select fills the card", ed.Ready && ed.Original.Filename == Path.GetFullPath(osuA) && p.BsSourceForTest == BsClient.Stable);
+            Check("live: the hint is for stable", p.BsHintForTest().Contains("F5"));
             ed.SetRate(1.2m); ed.SetHP(7m); ed.LockHP(true);
-            p.O.BsSelectedForTest(osuA, BsClient.Stable);
+            p.BsSelectedForTest(osuA, BsClient.Stable);
             Wait(() => false || true);
             Check("live: the same map again changes nothing", ed.Rate == 1.2m && ed.New.HP == 7m);
-            p.O.BsSelectedForTest(Directory.GetFiles(mapB, "*.osu")[0], BsClient.Stable);
-            Wait(() => ed.Ready && ed.Original.Title == "Second" && !p.O.BsLoadingForTest);
+            p.BsSelectedForTest(Directory.GetFiles(mapB, "*.osu")[0], BsClient.Stable);
+            Wait(() => ed.Ready && ed.Original.Title == "Second" && !p.BsLoadingForTest);
             Check("live: switching maps keeps the rate and locked values, rescales the rest", ed.Original.Title == "Second" && ed.Rate == 1.2m && ed.HpLocked && ed.New.HP == 7m && ed.New.AR == BsMath.ScaledAr(9m, 1.2m));
             ed.Reset();
-            p.O.BsSelectedForTest(staged, BsClient.Lazer);
-            Wait(() => p.O.BsSourceForTest == BsClient.Lazer && !p.O.BsLoadingForTest);
-            Check("live: a lazer map is opened from its staged folder", ed.Ready && p.O.BsSourceForTest == BsClient.Lazer && ed.Original.Filename == Path.GetFullPath(staged));
-            Check("live: the hint is for lazer", p.O.BsHintForTest().ToLowerInvariant().Contains("lazer") && !p.O.BsHintForTest().Contains("F5"));
+            p.BsSelectedForTest(staged, BsClient.Lazer);
+            Wait(() => p.BsSourceForTest == BsClient.Lazer && !p.BsLoadingForTest);
+            Check("live: a lazer map is opened from its staged folder", ed.Ready && p.BsSourceForTest == BsClient.Lazer && ed.Original.Filename == Path.GetFullPath(staged));
+            Check("live: the hint is for lazer", p.BsHintForTest().ToLowerInvariant().Contains("lazer") && !p.BsHintForTest().Contains("F5"));
             using (var b = Paint()) { Directory.CreateDirectory(Path.Combine(dir, "beatsnap")); b.Save(Path.Combine(dir, "beatsnap", "beatsnap-lazer.png"), ImageFormat.Png); }
             Check("live: a lazer map has the difficulty drop-arrow too", !p.HitForTest("bsdiff").IsEmpty);
             Check("live: the status pill is on the tab", !p.HitForTest("bslink").IsEmpty);
@@ -624,35 +617,23 @@ namespace Pour
                 && rated[0].Stars > 0 && rated[0].Stars < rated[1].Stars && rated[1].Stars < rated[2].Stars);
             Check("live: names alone would have been in the wrong order", BsLoader.Diffs(sortDir).Select(x => x.Version).SequenceEqual(BsLoader.Order(BsLoader.Diffs(sortDir)).Select(x => x.Version)));
 
-            // lazer found, helper missing: the tab asks
-            p.O.BsLinkOverride = BsLink.LazerNeedsHelper;
-            p.O.BsScrollForTest(0);
-            using (var b0 = Paint()) { }
-            Check("live: the helper question shows Download and Not now, and says it must be downloaded", !p.HitForTest("bshelperyes").IsEmpty && !p.HitForTest("bshelperno").IsEmpty);
-            using (var b = Paint()) b.Save(Path.Combine(dir, "beatsnap", "beatsnap-helper-ask.png"), ImageFormat.Png);
-            p.ClickForTest("bshelperno");
-            using (var b0 = Paint()) { }
-            Check("live: Not now puts the question away; the pill still shows it", p.O.BsHelperLaterForTest && p.HitForTest("bshelperyes").IsEmpty && !p.HitForTest("bslink").IsEmpty);
-            p.ClickForTest("bslink");
-            using (var b0 = Paint()) { }
-            Check("live: clicking the pill brings the question back", !p.HitForTest("bshelperyes").IsEmpty);
-            p.O.BsLinkOverride = null;
+            TosuFlowTests(p, tmp, Paint, Wait);
             // the credit under the presets opens the repository in the browser
             string opened = null;
-            OsuUi.BsOpener = u => opened = u;
+            PourPanel.BsOpener = u => opened = u;
             BsScrollTo(p, "bscredit");
             var credit = p.HitForTest("bscredit");
-            Check("live: the credit is there, at the end of the scrolling content, above the footer", !credit.IsEmpty && credit.Bottom <= p.Height - p.O.CvBarHForTest);
+            Check("live: the credit is there, at the end of the scrolling content, above the footer", !credit.IsEmpty && credit.Bottom <= p.Height - p.CvBarHForTest);
             p.ClickForTest("bscredit");
             Check("live: the credit opens the repository", opened == "https://github.com/ISdook/osu-beatsnap");
-            OsuUi.BsOpener = u => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u) { UseShellExecute = true })?.Dispose();
+            PourPanel.BsOpener = u => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u) { UseShellExecute = true })?.Dispose();
             foreach (var mode in new[] { ThemeMode.Dark, ThemeMode.Oled, ThemeMode.Light })
             {
                 p.ApplyTheme(mode);
-                for (int k = 0; k < 3; k++) { p.O.BsScrollForTest(100000); using (var b0 = Paint()) { } }      // the first paints learn how far it scrolls
+                for (int k = 0; k < 3; k++) { p.BsScrollForTest(100000); using (var b0 = Paint()) { } }      // the first paints learn how far it scrolls
                 using (var b = Paint()) b.Save(Path.Combine(dir, "beatsnap", "beatsnap-bottom-" + mode.ToString().ToLowerInvariant() + ".png"), ImageFormat.Png);
                 var cr = p.HitForTest("bscredit");
-                Check("live: at the very bottom the credit is whole, in " + mode, cr.Height >= 20 && cr.Bottom <= p.Height - p.O.CvBarHForTest);
+                Check("live: at the very bottom the credit is whole, in " + mode, cr.Height >= 20 && cr.Bottom <= p.Height - p.CvBarHForTest);
             }
             p.ApplyTheme(ThemeMode.Dark);
             p.Close();
@@ -823,16 +804,16 @@ namespace Pour
             p0.Location = new Point(-4000, -4000);
             p0.SwitchPageForTest(NavPage.Osu);
             void Draw() { p0.Relayout(); using (var bm = new Bitmap(p0.Width, p0.Height)) p0.PaintForTest(bm, null); }
-            p0.O.BsOpenForTest(osu);
-            var pe = p0.O.BsEditorForTest;
+            p0.BsOpenForTest(osu);
+            var pe = p0.BsEditorForTest;
             pe.Reset(); pe.SetRate(1.2m);
             string empty = Path.Combine(tmp, "emptymap");
             Directory.CreateDirectory(empty);
             File.WriteAllText(Path.Combine(empty, "e.osu"), BsFixture().Split(new[] { "[HitObjects]" }, StringSplitOptions.None)[0] + "[HitObjects]\r\n", new UTF8Encoding(true));
-            p0.O.BsOpenAsyncForTest(Path.Combine(empty, "e.osu"));
-            for (int i = 0; i < 100 && p0.O.BsLoadingForTest; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            p0.BsOpenAsyncForTest(Path.Combine(empty, "e.osu"));
+            for (int i = 0; i < 100 && p0.BsLoadingForTest; i++) { Application.DoEvents(); Thread.Sleep(20); }
             Application.DoEvents();
-            Check("fix: an unusable map keeps the loaded one and its changes, and says why", pe.Ready && pe.Original.Filename == Path.GetFullPath(osu) && pe.Rate == 1.2m && p0.O.BsFailForTest == "That map has no hit objects");
+            Check("fix: an unusable map keeps the loaded one and its changes, and says why", pe.Ready && pe.Original.Filename == Path.GetFullPath(osu) && pe.Rate == 1.2m && p0.BsFailForTest == "That map has no hit objects");
             pe.New.CS = 13m;
             Draw();
             Check("fix: a CS above 10 (Hard Rock) still has its slider", !p0.HitForTest("bs:cs").IsEmpty);
