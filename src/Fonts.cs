@@ -78,6 +78,9 @@ namespace Pour
         // the bundled family with this name, or null if it didn't load
         public static FontFamily Family(string name)
         {
+            // the Linux test run: Mono's memory fonts draw boxes, so a copy installed there is used instead (never on Windows)
+            if (Environment.OSVersion.Platform == PlatformID.Unix)
+                try { var sys = new FontFamily(name); if (sys.Name == name) return sys; } catch { }
             Load();
             foreach (var f in pfc.Families) if (f.Name == name) return f;
             return null;

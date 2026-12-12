@@ -129,7 +129,7 @@ namespace Pour
         {
             float d = scrollGoal - scrollPx;
             if (Math.Abs(d) < 0.6f) { scrollPx = scrollGoal; scrollAnim.Stop(); }
-            else scrollPx += d * 0.35f;
+            else scrollPx += d * Motion.Step(0.35f);
             Invalidate();
         }
 
@@ -175,7 +175,8 @@ namespace Pour
             var g = e.Graphics;
             Theme.Crisp(g);
             g.Clear(Theme.MenuBack);
-            Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Theme.Border, S(8), Math.Max(1, s));
+            Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Theme.MenuEdge, S(8), Math.Max(1, s));
+            Theme.Lit(g, new RectangleF(0, 0, Width, Height), S(8), s);
 
             int off = (int)Math.Round(scrollPx);
             var clip = new Rectangle(Pad, Pad, Width - Pad * 2, Height - Pad * 2);
@@ -188,15 +189,14 @@ namespace Pour
                 var item = items[i];
                 if (item.SeparatorBefore && i > 0)
                 {
-                    using (var pen = new Pen(Theme.Border, Math.Max(1, s)))
+                    using (var pen = new Pen(Theme.MenuSep, Math.Max(1, s)))
                         g.DrawLine(pen, Pad + S(6), y, Width - Pad - (MaxScrollPx > 0 ? S(10) : S(6)), y);
                 }
                 var r = new Rectangle(Pad, y, Width - Pad * 2 - (MaxScrollPx > 0 ? S(6) : 0), RowH);
                 if (i == hover) Theme.Fill(g, r, Theme.MenuHi, S(6));
                 bool sel = i == selectedIndex;
                 if (sel)
-                    TextRenderer.DrawText(g, "\uE73E", fIcon, new Rectangle(r.X + S(6), r.Y, S(18), r.Height), Theme.AccentText,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    Icons.Glyph(g, "\uE73E", fIcon, new Rectangle(r.X + S(6), r.Y, S(18), r.Height), Theme.AccentText);
 
                 int rightUsed = 0;
                 if (!string.IsNullOrEmpty(item.Badge))
@@ -242,11 +242,11 @@ namespace Pour
             GBack = "\uE72B", GLink = "\uE71B", GAdd = "\uE710";
 
         readonly App app;
-        readonly float s;
+        float s, dpi = 1f;   // s = this screen's scale x Settings > Zoom
         readonly CrispTextBox url, osuUrl, clipFrom, clipTo;
         string osuInstallsLine = "";
         bool clipError;
-        readonly Font fTitle, fBody, fBold, fSmall, fLabel, fIcon, fIconSmall, fNav, fLogo;
+        Font fTitle, fBody, fBold, fSmall, fLabel, fIcon, fIconSmall, fNav, fLogo;
         readonly List<Hit> hits = new List<Hit>();
         readonly Timer anim;
         readonly Timer navAnim = new Timer { Interval = 15 };
@@ -367,17 +367,10 @@ namespace Pour
             DoubleBuffered = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
-            using (var g = CreateGraphics()) s = g.DpiX / 96f;
-
-            fTitle = Theme.Ui(Weight.Bold, 13f, s);
-            fBody = Theme.Ui(Weight.Medium, 10f, s);
-            fBold = Theme.Ui(Weight.Bold, 10f, s);
-            fSmall = Theme.Ui(Weight.Medium, 8.75f, s);
-            fLabel = Theme.Ui(Weight.Bold, 8.25f, s);
-            fNav = Theme.Ui(Weight.Medium, 10f, s);
-            fLogo = Theme.Ui(Weight.Bold, 12f, s);
-            fIcon = Theme.Icon(11f, s);
-            fIconSmall = Theme.Icon(9.5f, s);
+            using (var g = CreateGraphics()) dpi = g.DpiX / 96f;
+            Motion.Smooth = app.S.Smooth;
+            s = dpi * ZoomK;
+            BuildFonts();
 
             // ShowAlways: a pinned Pour that is not the active window still names its buttons
             tip = new ToolTip { OwnerDraw = true, ShowAlways = true, InitialDelay = 420, ReshowDelay = 120, AutoPopDelay = 5000 };
@@ -399,7 +392,7 @@ namespace Pour
                     var g = e.Graphics;
                     Theme.Crisp(g);
                     using (var b = new SolidBrush(Theme.MenuBack)) g.FillRectangle(b, e.Bounds);
-                    using (var p = new Pen(Theme.Border, 1)) g.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                    using (var p = new Pen(Theme.MenuEdge, 1)) g.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
                     TextRenderer.DrawText(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, C);
                 }
                 catch { }
@@ -535,7 +528,7 @@ namespace Pour
 
         CrispTextBox ClipBox(string value, Action<string> store)
         {
-            var b = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Text, Font = fBody, Text = value, MaxLength = 8, Visible = false, TextAlign = HorizontalAlignment.Center };
+            var b = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody, Text = value, MaxLength = 8, Visible = false, TextAlign = HorizontalAlignment.Center };
             b.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Submit(e.Control); } };
             b.TextChanged += (o, e) =>
             {
@@ -613,7 +606,7 @@ namespace Pour
                 BackColor = Theme.Bg;
                 url.BackColor = osuUrl.BackColor = cvName.BackColor = cvPresetName.BackColor = Theme.Field;
                 url.ForeColor = osuUrl.ForeColor = cvName.ForeColor = cvPresetName.ForeColor = Theme.Text;
-                clipFrom.BackColor = clipTo.BackColor = Theme.Card;
+                clipFrom.BackColor = clipTo.BackColor = Theme.Field;
                 clipFrom.ForeColor = clipTo.ForeColor = Theme.Text;
                 if (IsHandleCreated) Theme.ApplyWindowChrome(Handle);
                 if (!app.S.OsuMode) { activePage = activePage == NavPage.Osu ? NavPage.Settings : activePage; StopBeatSnap(); }
@@ -626,7 +619,7 @@ namespace Pour
 
         void Edge(Graphics g, Rectangle r, float rad)
         {
-            if (Theme.Hairline != Color.Empty) Theme.Stroke(g, r, Theme.Hairline, rad, Math.Max(1, s));
+            Theme.Lit(g, r, rad, s);
         }
 
         public void Relayout()
@@ -729,7 +722,7 @@ namespace Pour
                 return;
             }
             double elapsedMs = (Stopwatch.GetTimestamp() - navAnimStartTick) * 1000.0 / Stopwatch.Frequency;
-            if (elapsedMs >= NavAnimDurationMs)
+            if (elapsedMs >= NavAnimDurationMs || !Motion.Smooth)
             {
                 navWCurrent = navAnimTo;
                 navAnimating = false;
@@ -759,6 +752,8 @@ namespace Pour
 
         public void ShowNearTray()
         {
+            try { MatchScreen(app.S.HasWindowPos ? new Point(app.S.WindowX + S(20), app.S.WindowY + S(20)) : Cursor.Position); }
+            catch (Exception ex) { Log.Crash(ex); }
             Relayout();
             if (app.S.HasWindowPos)
             {
@@ -988,6 +983,11 @@ namespace Pour
                 e.Handled = e.SuppressKeyPress = true;
                 if (activePage == NavPage.Settings) SwitchPage(NavPage.Downloads);
                 else Dismiss();
+            }
+            else if (e.Control && !e.Alt && ZoomKey(e.KeyCode) is int dir)
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                if (dir == 0) SetZoom(100); else StepZoom(dir);
             }
             base.OnKeyDown(e);
         }
@@ -1626,35 +1626,42 @@ namespace Pour
 
         void IconButton(Graphics g, string glyph, Rectangle r, string key, Action click, Font f = null, Color? color = null, string tipText = null)
         {
-            if (click != null && hover == key) Theme.Fill(g, r, Theme.CardHover, S(7));
-            TextRenderer.DrawText(g, glyph, f ?? fIcon, r, color ?? (click != null && hover == key ? Theme.Text : Theme.Sub), C);
+            if (click != null && hover == key) Theme.Tile(g, r, pressed == key ? Theme.Selected : Theme.CardHover, S(7), s);
+            Icons.Glyph(g, glyph, f ?? fIcon, r, color ?? (click != null && hover == key ? Theme.Text : Theme.Sub));
             if (click != null) AddHit(r, key, click, null, tipText);
         }
 
         void Button(Graphics g, Rectangle r, string text, string glyph, string key, Action click, bool primary, bool enabled = true, bool compact = false, bool inCard = false, string tipText = null)
         {
             bool hot = enabled && hover == key, down = hot && pressed == key;
-            Color restBg = inCard ? Theme.Field : Theme.Card;
-            Color bg = !enabled ? Theme.CardSoft : primary ? (down ? Theme.Accent : hot ? Theme.AccentHover : Theme.Accent) : (down ? Theme.Selected : hot ? Theme.CardHover : restBg);
             Color fg = !enabled ? Theme.Dim : primary ? Theme.OnAccent : Theme.Text;
-            Theme.Fill(g, r, bg, S(9));
-            if (!primary) { if (inCard) Theme.Stroke(g, r, Theme.Border, S(9), Math.Max(1, s)); else Edge(g, r, S(9)); }
+            if (!enabled) Theme.Fill(g, r, Theme.CardSoft, S(9));
+            else if (primary)
+            {
+                // the juice: the accent as a lit gradient, glowing a little when the pointer is on it
+                if (hot && !down) Theme.Halo(g, r, S(9), Theme.Accent, S(5), 80);
+                Theme.AccentFill(g, r, S(9), down ? -0.6 : hot ? 1 : 0);
+            }
+            else
+            {
+                // glass: one step brighter inside a card, so it still reads as a button there
+                Color rest = inCard ? Theme.CardHi : Theme.Card;
+                Theme.Tile(g, r, down ? Theme.CardHover : hot ? Theme.Selected : rest, S(9), s);
+            }
             var tf = compact ? fSmall : fBold;
             int tw = TextRenderer.MeasureText(g, text, tf, Size.Empty, Measure).Width;
             int iconW = S(15);
             int iconGap = compact || r.Width < S(130) ? S(5) : S(7);
             int iw = glyph == null ? 0 : iconW + iconGap;
             int x = r.X + Math.Max(S(6), (r.Width - tw - iw) / 2);
-            if (glyph != null) TextRenderer.DrawText(g, glyph, fIconSmall, new Rectangle(x, r.Y, iconW, r.Height), fg, C);
+            if (glyph != null) Icons.Glyph(g, glyph, fIconSmall, new Rectangle(x, r.Y, iconW, r.Height), fg);
             TextRenderer.DrawText(g, text, tf, new Rectangle(x + iw, r.Y, Math.Min(tw + S(2), Math.Max(1, r.Right - S(6) - x - iw)), r.Height), fg, L);
             if (enabled) AddHit(r, key, click, null, tipText);
         }
 
         void Segmented(Graphics g, Rectangle r, string[] labels, int selected, string key, Action<int> pick, float[] weights = null, bool inCard = false)
         {
-            Theme.Fill(g, r, inCard ? Theme.Field : Theme.Card, S(9));
-            if (inCard) Theme.Stroke(g, r, Theme.Border, S(9), Math.Max(1, s));
-            else Edge(g, r, S(9));
+            Theme.Well(g, r, S(9), s);     // a sunken groove; the chosen option is a lit glass pill inside it
             int n = labels.Length;
             float totalW = weights != null ? weights.Sum() : n;
             float acc = 0;
@@ -1667,9 +1674,8 @@ namespace Pour
                 var cell = new Rectangle(x0, r.Y, x1 - x0, r.Height);
                 var inner = Rectangle.Inflate(cell, -S(3), -S(3));
                 string k = key + i;
-                if (i == selected) Theme.Fill(g, inner, inCard ? Theme.Card : Theme.Selected, S(6));
+                if (i == selected) Theme.Tile(g, inner, Theme.Selected, S(6), s);
                 else if (hover == k) Theme.Fill(g, inner, Theme.CardHover, S(6));
-                if (i == selected && inCard) Edge(g, inner, S(6));
                 TextRenderer.DrawText(g, labels[i], i == selected ? fBold : fBody, cell, i == selected ? Theme.Text : Theme.Sub, C);
                 int idx = i;
                 AddHit(cell, k, () => pick(idx));
@@ -1678,21 +1684,26 @@ namespace Pour
 
         void Switch(Graphics g, Rectangle pill, bool on, bool hot)
         {
-            if (on) Theme.Fill(g, pill, hot ? Theme.AccentHover : Theme.Accent, pill.Height / 2f);
-            else Theme.Stroke(g, pill, hot ? Theme.Text : Theme.Sub, pill.Height / 2f, Math.Max(1, s));
-            float d = on ? S(14) : S(11);
-            float kx = on ? pill.Right - S(3) - d : pill.X + S(4);
-            using (var b = new SolidBrush(on ? Theme.OnAccent : hot ? Theme.Text : Theme.Sub))
-                g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2f, d, d);
+            // a sunken track that fills with the accent when on; the knob is a small lit bead
+            if (on) Theme.AccentFill(g, pill, pill.Height / 2f, hot ? 1 : 0);
+            else Theme.Well(g, pill, pill.Height / 2f, s);
+            float d = S(14);
+            float kx = on ? pill.Right - S(3) - d : pill.X + S(3);
+            var knob = new RectangleF(kx, pill.Y + (pill.Height - d) / 2f, d, d);
+            using (var sh = new SolidBrush(Color.FromArgb(Theme.IsLight ? 40 : 70, 0, 0, 0)))
+                g.FillEllipse(sh, knob.X, knob.Y + Math.Max(1, s), d, d);
+            Color kc = on ? Color.White : hot ? Theme.Text : Theme.Mix(Theme.Sub, Theme.Text, 0.3f);
+            if (Theme.IsLight && !on) kc = Color.White;
+            using (var b = new SolidBrush(kc)) g.FillEllipse(b, knob);
+            if (Theme.IsLight && !on) using (var pen = new Pen(Color.FromArgb(46, 0, 0, 0), Math.Max(1, s))) g.DrawEllipse(pen, knob);
         }
 
         void DropdownChip(Graphics g, Rectangle r, string label, string key, Action<Rectangle> open)
         {
             bool hot = hover == key;
-            Theme.Fill(g, r, hot ? Theme.CardHover : Theme.Field, S(8));
-            Theme.Stroke(g, r, Theme.Border, S(8), Math.Max(1, s));
+            Theme.Tile(g, r, hot ? Theme.Selected : Theme.CardHi, S(8), s);
             TextRenderer.DrawText(g, label, fSmall, new Rectangle(r.X + S(10), r.Y, r.Width - S(28), r.Height), Theme.Text, L);
-            TextRenderer.DrawText(g, GChevron, fIconSmall, new Rectangle(r.Right - S(22), r.Y, S(18), r.Height), Theme.Sub, C);
+            Icons.Glyph(g, GChevron, fIconSmall, new Rectangle(r.Right - S(22), r.Y, S(18), r.Height), Theme.Sub);
             AddHit(r, key, () => open(r));
         }
 
@@ -1703,7 +1714,7 @@ namespace Pour
                 var g = e.Graphics;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 Theme.Crisp(g);
-                g.Clear(Theme.Bg);
+                Theme.Canvas(g, new Size(Width, Height), e.ClipRectangle);   // borderless: the window is all client area
                 hits.Clear();
 
                 PaintNav(g);
@@ -1742,8 +1753,9 @@ namespace Pour
             float reveal = Math.Max(0f, Math.Min(1f, (navW - CollapsedNavW) / span));
             float textT = Math.Max(0f, Math.Min(1f, (reveal - 0.12f) / 0.88f));
 
-            using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, navW, Height);
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, navW - 1, 0, navW - 1, Height);
+            // the rail is a darker shade of the same glass, with a fine light line where it meets the page
+            using (var b = new SolidBrush(Theme.P.NavShade)) g.FillRectangle(b, 0, 0, navW, Height);
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s))) g.DrawLine(p, navW - 1, 0, navW - 1, Height);
 
             var navClip = new Rectangle(0, 0, Math.Max(1, navW - S(2)), Height);
             var navGs = g.Save();
@@ -1783,9 +1795,10 @@ namespace Pour
                 bool hot = hover == key, down = hot && pressed == key;
                 if (active)
                 {
-                    Theme.Fill(g, r, Theme.Card, S(7));
-                    Edge(g, r, S(7));
-                    Theme.Fill(g, new Rectangle(r.X, r.Y + S(8), S(3), r.Height - S(16)), Theme.Accent, S(1.5f));
+                    Theme.Tile(g, r, Theme.CardHi, S(7), s);
+                    var bar = new Rectangle(r.X, r.Y + S(8), S(3), r.Height - S(16));
+                    Theme.Halo(g, bar, S(1.5f), Theme.Accent, S(4), 90);
+                    Theme.AccentFill(g, bar, S(1.5f));
                 }
                 else if (down)
                 {
@@ -1796,7 +1809,7 @@ namespace Pour
                     Theme.Fill(g, r, Theme.CardHover, S(7));
                 }
                 Color nc = active ? Theme.Text : Theme.Sub;
-                TextRenderer.DrawText(g, item.Item3, fIconSmall, new Rectangle(S(7), r.Y, slotW, r.Height), nc, C);
+                Icons.Glyph(g, item.Item3, fIconSmall, new Rectangle(S(7), r.Y, slotW, r.Height), nc);
                 if (textT > 0.02f)
                 {
                     Color labelFg = Theme.Mix(Theme.Nav, nc, textT);
@@ -1813,7 +1826,7 @@ namespace Pour
             if (fDown) Theme.Fill(g, fr, Theme.Selected, S(7));
             else if (fHot) Theme.Fill(g, fr, Theme.CardHover, S(7));
             Color fc = fHot ? Theme.Text : Theme.Sub;
-            TextRenderer.DrawText(g, GFolder, fIconSmall, new Rectangle(S(7), fr.Y, slotW, fr.Height), fc, C);
+            Icons.Glyph(g, GFolder, fIconSmall, new Rectangle(S(7), fr.Y, slotW, fr.Height), fc);
             if (textT > 0.02f)
             {
                 Color folderFg = Theme.Mix(Theme.Nav, fc, textT);
@@ -1845,10 +1858,7 @@ namespace Pour
 
             // link field
             var uf = UrlField;
-            Theme.Fill(g, uf, Theme.Field, S(9));
-            Edge(g, uf, S(9));
-            if (urlError) Theme.Stroke(g, uf, Theme.Red, S(9), Math.Max(1, s));
-            else if (url.Focused) Theme.Stroke(g, uf, Theme.Accent, S(9), Math.Max(1, s));
+            Theme.FieldBox(g, uf, S(9), s, url.Focused, urlError);
             IconButton(g, GPaste, new Rectangle(uf.Right - S(36), uf.Y + S(5), S(32), S(32)), "paste", Paste, fIconSmall, tipText: "Paste link");
 
             // format + quality
@@ -1864,17 +1874,13 @@ namespace Pour
                 for (int i = 0; i < 2; i++)
                 {
                     var f = ClipField(i);
-                    Theme.Fill(g, f, Theme.Card, S(9));
-                    Edge(g, f, S(9));
-                    if (clipError) Theme.Stroke(g, f, Theme.Red, S(9), Math.Max(1, s));
-                    else if ((i == 0 ? clipFrom : clipTo).Focused) Theme.Stroke(g, f, Theme.Accent, S(9), Math.Max(1, s));
+                    Theme.FieldBox(g, f, S(9), s, (i == 0 ? clipFrom : clipTo).Focused, clipError);
                     TextRenderer.DrawText(g, i == 0 ? "From" : "To", fSmall, new Rectangle(f.X + S(10), f.Y, S(34), f.Height), Theme.Sub, L);
                 }
             }
             else if (st.Mp3)
             {
-                Theme.Fill(g, qr, Theme.Card, S(9));
-                Edge(g, qr, S(9));
+                Theme.Tile(g, qr, Theme.Card, S(9), s);
                 TextRenderer.DrawText(g, st.EmbedExtras ? "Best audio, with cover" : "Best audio quality", fBody, qr, Theme.Sub, C);
             }
             else
@@ -1901,7 +1907,7 @@ namespace Pour
                 AddHit(cr, "clear", () => { app.Dl.ClearFinished(); ScrollTo(0); });
             }
 
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, CX, S(234), W - Pad, S(234));
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s))) g.DrawLine(p, CX, S(234), W - Pad, S(234));
 
             // list
             var jobs = app.Dl.Jobs;
@@ -1964,18 +1970,20 @@ namespace Pour
             var hitR = new Rectangle(row.X + S(104), row.Y + S(6), row.Width - S(156), row.Height - S(12));
             int ty = hitR.Y + hitR.Height / 2 - S(2);
             var track = new Rectangle(hitR.X + S(6), ty, hitR.Width - S(12), S(4));
-            Theme.Fill(g, track, Theme.Track, S(2));
+            Theme.Well(g, track, S(2), s);
 
             float frac = Math.Max(0f, Math.Min(1f, value / 100f));
             int fillW = (int)Math.Round(track.Width * frac);
-            if (fillW > 0) Theme.Fill(g, new Rectangle(track.X, track.Y, fillW, track.Height), Theme.Accent, S(2));
+            if (fillW > 0) Theme.AccentFill(g, new Rectangle(track.X, track.Y, fillW, track.Height), S(2));
 
             bool hot = hover == key || sliderDragKey == key;
             int kr = hot ? S(7) : S(6);
             int kx = track.X + fillW;
             int ky = track.Y + track.Height / 2;
-            using (var b = new SolidBrush(hot ? Theme.AccentHover : Theme.Accent))
-                g.FillEllipse(b, kx - kr, ky - kr, kr * 2, kr * 2);
+            if (hot) Theme.Halo(g, new RectangleF(kx - kr, ky - kr, kr * 2, kr * 2), kr, Theme.Accent, S(4), 80);
+            using (var sh = new SolidBrush(Color.FromArgb(Theme.IsLight ? 40 : 70, 0, 0, 0)))
+                g.FillEllipse(sh, kx - kr, ky - kr + Math.Max(1, s), kr * 2, kr * 2);
+            Theme.AccentFill(g, new RectangleF(kx - kr, ky - kr, kr * 2, kr * 2), kr, hot ? 1 : 0);
 
             var h = new Hit
             {
@@ -1996,12 +2004,11 @@ namespace Pour
         void OptionChip(Graphics g, Rectangle r, string text, bool on, string key, Action toggle, string tipText = null)
         {
             bool hot = hover == key;
-            Theme.Fill(g, r, on ? Theme.AccentSoft : (hot ? Theme.CardHover : Theme.Field), S(7));
-            if (on) Theme.Stroke(g, r, Theme.Accent, S(7), Math.Max(1, s));
-            else Edge(g, r, S(7));
+            if (on) { Theme.Fill(g, r, Theme.AccentSoft, S(7)); Theme.Stroke(g, r, Color.FromArgb(170, Theme.Accent), S(7), Math.Max(1, s)); }
+            else Theme.Tile(g, r, hot ? Theme.Selected : Theme.CardHi, S(7), s);
 
             int cw = S(16);
-            TextRenderer.DrawText(g, on ? GCheck : "", fIconSmall, new Rectangle(r.X + S(6), r.Y, cw, r.Height), Theme.AccentText, C);
+            Icons.Glyph(g, on ? GCheck : "", fIconSmall, new Rectangle(r.X + S(6), r.Y, cw, r.Height), Theme.AccentText);
             int tx = on ? r.X + S(22) : r.X + S(6);
             int tw = on ? r.Width - S(28) : r.Width - S(12);
             TextRenderer.DrawText(g, text, fSmall, new Rectangle(tx, r.Y, tw, r.Height), on ? Theme.Text : Theme.Sub, on ? L : C);
@@ -2031,10 +2038,7 @@ namespace Pour
         {
             var st = app.S;
             var uf = UrlField;
-            Theme.Fill(g, uf, Theme.Field, S(9));
-            Edge(g, uf, S(9));
-            if (urlError) Theme.Stroke(g, uf, Theme.Red, S(9), Math.Max(1, s));
-            else if (osuUrl.Focused) Theme.Stroke(g, uf, Theme.Accent, S(9), Math.Max(1, s));
+            Theme.FieldBox(g, uf, S(9), s, osuUrl.Focused, urlError);
             IconButton(g, GPaste, new Rectangle(uf.Right - S(36), uf.Y + S(5), S(32), S(32)), "osupaste", PasteOsu, fIconSmall, tipText: "Paste link");
 
             Button(g, new Rectangle(CX, S(108), CW, S(40)), "Download", GDownload, "osuget", SubmitOsu, true);
@@ -2042,9 +2046,8 @@ namespace Pour
             Section(g, "IMPORT", S(160));
             int rh = S(42), y = S(178);
             var card = new Rectangle(CX, y, CW, rh * 3);
-            Theme.Fill(g, card, Theme.Card, S(10));
-            Edge(g, card, S(10));
-            using (var p = new Pen(Theme.Border, Math.Max(1, s)))
+            Theme.Tile(g, card, Theme.Card, S(10), s);
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s)))
                 for (int i = 1; i < 3; i++) g.DrawLine(p, card.X + S(14), y + i * rh, card.Right - S(14), y + i * rh);
 
             TextRenderer.DrawText(g, "Import to", fBody, new Rectangle(card.X + S(14), y, S(120), rh), Theme.Text, L);
@@ -2096,8 +2099,7 @@ namespace Pour
             // Replay preview card
             int y = S(52);
             var card = new Rectangle(CX, y, CW, S(94));
-            Theme.Fill(g, card, Theme.Card, S(10));
-            Edge(g, card, S(10));
+            Theme.Tile(g, card, Theme.Card, S(10), s);
 
             if (loadedReplay == null)
             {
@@ -2177,24 +2179,23 @@ namespace Pour
             // Progress / Setup / Output strip
             y = openBtn.Bottom + S(8);
             var progCard = new Rectangle(CX, y, CW, S(62));
-            Theme.Fill(g, progCard, Theme.Card, S(10));
-            Edge(g, progCard, S(10));
+            Theme.Tile(g, progCard, Theme.Card, S(10), s);
 
             if (busy)
             {
                 TextRenderer.DrawText(g, osuStatus, fBody, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), S(22)), Theme.Text, L);
                 var br = new Rectangle(progCard.X + S(14), progCard.Y + S(40), progCard.Width - S(28), S(6));
-                Theme.Fill(g, br, Theme.Track, S(3));
+                Theme.Well(g, br, S(3), s);
                 if (osuProgress < 0)
                 {
                     int seg = br.Width / 4;
                     int pos = (int)(((Environment.TickCount & int.MaxValue) / 4) % (br.Width + seg)) - seg;
                     var sr = Rectangle.Intersect(br, new Rectangle(br.X + pos, br.Y, seg, br.Height));
-                    Theme.Fill(g, sr, Theme.Accent, S(3));
+                    Theme.Bar(g, sr, Theme.Accent, S(3));
                 }
                 else
                 {
-                    Theme.Fill(g, new RectangleF(br.X, br.Y, (float)(br.Width * Math.Max(0, Math.Min(1, osuProgress))), br.Height), Theme.Accent, S(3));
+                    Theme.Bar(g, new RectangleF(br.X, br.Y, (float)(br.Width * Math.Max(0, Math.Min(1, osuProgress))), br.Height), Theme.Accent, S(3));
                 }
             }
             else if (!string.IsNullOrEmpty(osuOutputPath) && File.Exists(osuOutputPath) && !osuIsError)
@@ -2251,9 +2252,8 @@ namespace Pour
             int rh = S(42);
             int togH = S(76);
             var setCard = new Rectangle(CX, y, CW, rh * 5 + togH);
-            Theme.Fill(g, setCard, Theme.Card, S(10));
-            Edge(g, setCard, S(10));
-            using (var p = new Pen(Theme.Border, Math.Max(1, s)))
+            Theme.Tile(g, setCard, Theme.Card, S(10), s);
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s)))
                 for (int i = 1; i <= 5; i++) g.DrawLine(p, setCard.X + S(14), y + i * rh, setCard.Right - S(14), y + i * rh);
 
             var st = app.S;
@@ -2269,9 +2269,8 @@ namespace Pour
             TextRenderer.DrawText(g, "Skin", fBody, new Rectangle(r2.X + S(14), r2.Y, S(76), r2.Height), Theme.Text, L);
             DropdownChip(g, new Rectangle(r2.Right - S(226), r2.Y + S(7), S(178), S(28)), st.OsuSkin, "osuskin", ShowSkinDropdown);
             var addSkinR = new Rectangle(r2.Right - S(42), r2.Y + S(7), S(28), S(28));
-            Theme.Fill(g, addSkinR, hover == "osuaddskin" ? Theme.Selected : Theme.Field, S(7));
-            Edge(g, addSkinR, S(7));
-            TextRenderer.DrawText(g, GAdd, fIconSmall, addSkinR, hover == "osuaddskin" ? Theme.Text : Theme.Sub, C);
+            Theme.Tile(g, addSkinR, hover == "osuaddskin" ? Theme.Selected : Theme.CardHi, S(7), s);
+            Icons.Glyph(g, GAdd, fIconSmall, addSkinR, hover == "osuaddskin" ? Theme.Text : Theme.Sub);
             AddHit(addSkinR, "osuaddskin", BrowseSkinOsk, null, "Import .osk skin (in osu! lazer: Settings > Skin > Export)");
 
             // Row 3: Quality
@@ -2485,18 +2484,18 @@ namespace Pour
             MixedText.Draw(g, title, Weight.Medium, 10f, s, new Rectangle(top.X, top.Y, Math.Max(0, top.Width - rightW), top.Height), Theme.Text);
 
             var br = new Rectangle(inner.X, r.Y + S(32), inner.Width, Math.Max(3, S(4)));
-            Theme.Fill(g, br, Theme.Track, br.Height / 2f);
+            Theme.Well(g, br, br.Height / 2f, s);
             if (j.State == JobState.Running && (j.Progress < 0 || j.Phase == "Finishing"))
             {
                 int seg = br.Width / 4;
                 int pos = (int)(((Environment.TickCount & int.MaxValue) / 4) % (br.Width + seg)) - seg;
                 var sr = Rectangle.Intersect(br, new Rectangle(br.X + pos, br.Y, seg, br.Height));
-                Theme.Fill(g, sr, bar, br.Height / 2f);
+                Theme.Bar(g, sr, bar, br.Height / 2f);
             }
             else
             {
                 double p = j.State == JobState.Running ? Math.Max(0, j.Progress) : j.State == JobState.Queued ? 0 : 1;
-                Theme.Fill(g, new RectangleF(br.X, br.Y, (float)(br.Width * p), br.Height), bar, br.Height / 2f);
+                Theme.Bar(g, new RectangleF(br.X, br.Y, (float)(br.Width * p), br.Height), bar, br.Height / 2f);
             }
 
             var parts = new List<string>();
@@ -2545,9 +2544,8 @@ namespace Pour
         Rectangle Card(Graphics g, int y, int rows, int rowH)
         {
             var c = new Rectangle(CX, y, CW, rows * rowH);
-            Theme.Fill(g, c, Theme.Card, S(10));
-            Edge(g, c, S(10));
-            using (var p = new Pen(Theme.Border, Math.Max(1, s)))
+            Theme.Tile(g, c, Theme.Card, S(10), s);
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s)))
                 for (int i = 1; i < rows; i++) g.DrawLine(p, c.X + S(14), y + i * rowH, c.Right - S(14), y + i * rowH);
             return c;
         }
@@ -2571,8 +2569,7 @@ namespace Pour
         void SmallButton(Graphics g, Rectangle r, string text, string key, Action click)
         {
             bool hot = hover == key;
-            Theme.Fill(g, r, hot ? Theme.Selected : Theme.Field, S(7));
-            Edge(g, r, S(7));
+            Theme.Tile(g, r, hot ? Theme.Selected : Theme.CardHi, S(7), s);
             TextRenderer.DrawText(g, text, fSmall, r, Theme.Text, C);
             AddHit(r, key, click);
         }
@@ -2615,7 +2612,7 @@ namespace Pour
 
             // Appearance
             Section(g, "APPEARANCE", y);
-            var c = Card(g, y + S(18), st.OsuMode ? 3 : 2, rh);
+            var c = Card(g, y + S(18), st.OsuMode ? 5 : 4, rh);
             var themeRow = new Rectangle(c.X, c.Y, c.Width, rh);
             RowText(g, themeRow, "Theme", "Dark, pure black OLED, or Light", S(174));
             Segmented(g, new Rectangle(themeRow.Right - S(172), themeRow.Y + S(5), S(160), S(32)),
@@ -2629,7 +2626,11 @@ namespace Pour
                     st.Save();
                     app.RefreshAppearance();
                 });
-            if (st.OsuMode) PaintBsAddonRow(g, new Rectangle(c.X, c.Y + rh * 2, c.Width, rh));
+            int ar = 2;
+            if (st.OsuMode) PaintBsAddonRow(g, new Rectangle(c.X, c.Y + rh * ar++, c.Width, rh));
+            ZoomRow(g, new Rectangle(c.X, c.Y + rh * ar++, c.Width, rh));
+            ToggleRow(g, new Rectangle(c.X, c.Y + rh * ar, c.Width, rh), "Smooth scrolling and animations", "Off: lists and the side menu jump straight there", "smooth", st.Smooth,
+                () => { st.Smooth = Motion.Smooth = !st.Smooth; st.Save(); });
 
             // Save to
             y = c.Bottom + S(7);
@@ -2871,19 +2872,19 @@ namespace Pour
             {
                 float d = scrollGoal - scrollPx;
                 if (Math.Abs(d) < 0.6f) scrollPx = scrollGoal;
-                else { scrollPx += d * 0.3f; more = true; }
+                else { scrollPx += d * Motion.Step(0.3f); more = true; }
             }
             else if (OsuConvertView || OsuBeatSnapView)
             {
                 float d = cvScrollGoal - cvScrollPx;
                 if (Math.Abs(d) < 0.6f) cvScrollPx = cvScrollGoal;
-                else { cvScrollPx += d * 0.3f; more = true; }
+                else { cvScrollPx += d * Motion.Step(0.3f); more = true; }
             }
             else if (activePage == NavPage.Settings)
             {
                 float d = scrollSetGoal - scrollSetPx;
                 if (Math.Abs(d) < 0.6f) scrollSetPx = scrollSetGoal;
-                else { scrollSetPx += d * 0.3f; more = true; }
+                else { scrollSetPx += d * Motion.Step(0.3f); more = true; }
             }
             if (!more) scrollAnim.Stop();
             Invalidate();
@@ -2894,6 +2895,11 @@ namespace Pour
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            if ((ModifierKeys & Keys.Control) != 0)
+            {
+                if (e.Delta != 0) StepZoom(e.Delta > 0 ? 1 : -1);
+                return;
+            }
             if (activePage == NavPage.Downloads)
             {
                 scrollGoal = Math.Max(0, Math.Min(MaxScrollPx, scrollGoal - e.Delta * RowH / 120f));

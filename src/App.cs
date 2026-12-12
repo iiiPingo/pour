@@ -38,6 +38,8 @@ namespace Pour
                 // the downloader marshals yt-dlp output back to the UI thread through this context,
                 // so it must exist before anything is created
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                // the panel follows each screen's own scale: sharp on every screen, rebuilt once when it moves to another
+                Dpi.PerMonitorThread();
                 Application.Run(new App(args.Contains("--tray")));
                 GC.KeepAlive(mutex);
             }
@@ -76,8 +78,9 @@ namespace Pour
             {
                 if (m.Msg == 0x031D) app.OnClipboard();
                 else if (m.Msg == 0x0312) app.OnHotkey();
-                else if (m.Msg == Native.WM_SHOWPOUR) app.ShowPanel();
-                else if (m.Msg == Native.WM_EXITPOUR) app.ExitSoon();
+                else if (m.Msg == Native.WM_SHOWPOUR && m.Msg != 0) app.ShowPanel();
+                else if (m.Msg == Native.WM_EXITPOUR && m.Msg != 0) app.ExitSoon();
+                else if (m.Msg == Native.WM_MBTHEME && m.Msg != 0) app.TakeOutsideTheme();
             }
             catch (Exception ex) { Log.Crash(ex); }
             base.WndProc(ref m);
@@ -169,6 +172,20 @@ namespace Pour
 
             _ = SetupAsync();
             if (!startHidden) Panel.ShowNearTray();
+        }
+
+        // Minibar changed the theme for every app: take only theme and accent from the file (everything else in memory
+        // may be newer), so the next save keeps them, and retheme the open panel, menus and title bar right away
+        public void TakeOutsideTheme() => TakeOutsideTheme(Settings.Load(S.SaveTo ?? Settings.FilePath));
+
+        internal bool TakeOutsideTheme(Settings file)
+        {
+            string acc = Theme.TryHex(file.Accent, out var c) ? Theme.Hex(c) : Theme.Hex(Theme.DefaultAccent);   // empty = Pour's own
+            if (file.ThemeMode == S.ThemeMode && string.Equals(acc, S.Accent, StringComparison.OrdinalIgnoreCase)) return false;
+            S.ThemeMode = file.ThemeMode;
+            S.Accent = acc;
+            RefreshAppearance();   // osu! Mode keeps its pink until it is turned off
+            return true;
         }
 
         public void RefreshAppearance()

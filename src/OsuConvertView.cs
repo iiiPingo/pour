@@ -348,13 +348,12 @@ namespace Pour
 
         void CvRule(Graphics g, Rectangle card, int y)
         {
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, card.X + S(14), y, card.Right - S(14), y);
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s))) g.DrawLine(p, card.X + S(14), y, card.Right - S(14), y);
         }
 
         void CvCardBox(Graphics g, Rectangle r)
         {
-            Theme.Fill(g, r, Theme.Card, S(10));
-            Edge(g, r, S(10));
+            Theme.Tile(g, r, Theme.Card, S(10), s);
         }
 
         Bitmap CvThumb(SkinEntry e)
@@ -422,8 +421,7 @@ namespace Pour
         int PaintCvTarget(Graphics g, int y)
         {
             var card = new Rectangle(CX, y, CW, S(56));
-            Theme.Fill(g, card, hover == "cvtarget" ? Theme.CardHover : Theme.Card, S(10));
-            Edge(g, card, S(10));
+            Theme.Tile(g, card, hover == "cvtarget" ? Theme.CardHover : Theme.Card, S(10), s);
             var one = cvTargets.Count > 0 ? cvTargets[0] : null;
             var tile = new Rectangle(card.X + S(10), card.Y + S(8), S(40), S(40));
             SkinPickerPopup.Tile(g, tile, one, CvThumb(one), cvTargets.Count > 1 ? cvTargets.Count.ToString() : null, fBold, fIcon, s);
@@ -501,7 +499,7 @@ namespace Pour
                 TextRenderer.DrawText(g, CvGroups[i], fBody, new Rectangle(h.X + S(14), h.Y, S(200), h.Height), Theme.Text, L);
                 int n = CvGroupCount(i);
                 if (n > 0) TextRenderer.DrawText(g, n + " on", fSmall, new Rectangle(h.Right - S(104), h.Y, S(64), h.Height), Theme.AccentText, R);
-                TextRenderer.DrawText(g, cvOpen[i] ? "" : GChevron, fIconSmall, new Rectangle(h.Right - S(34), h.Y, S(20), h.Height), Theme.Sub, C);
+                Icons.Glyph(g, cvOpen[i] ? "" : GChevron, fIconSmall, new Rectangle(h.Right - S(34), h.Y, S(20), h.Height), Theme.Sub);
                 int idx = i;
                 AddHit(h, key, () => { cvOpen[idx] = !cvOpen[idx]; Invalidate(); });
                 y += head;
@@ -594,7 +592,7 @@ namespace Pour
             if (value.HasValue) Theme.Fill(g, r, value.Value, S(8));
             else Theme.Fill(g, r, hot ? Theme.CardHover : Theme.Field, S(8));
             Theme.Stroke(g, r, hot ? Theme.Text : Theme.Border, S(8), Math.Max(1, s));
-            if (!value.HasValue) TextRenderer.DrawText(g, GAdd, fIconSmall, r, Theme.Dim, C);
+            if (!value.HasValue) Icons.Glyph(g, GAdd, fIconSmall, r, Theme.Dim);
             AddHit(r, key, () => CvInput(r, title, value.HasValue ? Theme.Hex(value.Value) : "", true,
                     text => { if (Theme.TryHex(text, out var c)) { set(c); CvChanged(); } }, () => { set(null); CvChanged(); }),
                 pt => { set(null); CvChanged(); }, title + (value.HasValue ? " · right-click clears" : ""));
@@ -616,7 +614,7 @@ namespace Pour
             TextRenderer.DrawText(g, valueText, fSmall, new Rectangle(row.Right - S(52), row.Y, S(52), row.Height), value == neutral ? Theme.Sub : Theme.AccentText, R);
             var hit = new Rectangle(row.X + S(126), row.Y + S(5), row.Width - S(184), row.Height - S(10));
             var track = new Rectangle(hit.X + S(7), hit.Y + hit.Height / 2 - S(2), hit.Width - S(14), S(4));
-            Theme.Fill(g, track, Theme.Track, S(2));
+            Theme.Well(g, track, S(2), s);
             int At(int v) => track.X + (int)Math.Round(track.Width * (v - min) / (float)(max - min));
             int a = At(neutral), z = At(value);
             if (a != z) Theme.Fill(g, new Rectangle(Math.Min(a, z), track.Y, Math.Abs(z - a), track.Height), Theme.Accent, S(2));
@@ -727,7 +725,7 @@ namespace Pour
         void PaintCvBar(Graphics g)
         {
             int top = Height - CvBarH;
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, NavW, top, W, top);
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s))) g.DrawLine(p, NavW, top, W, top);
             var line = new Rectangle(CX + S(2), top + S(8), CW - S(4), S(20));
             var button = new Rectangle(CX, top + S(74), CW, S(40));
 
@@ -735,8 +733,8 @@ namespace Pour
             {
                 TextRenderer.DrawText(g, cvStatus, fBody, line, Theme.Text, L);
                 var bar = new Rectangle(CX, top + S(46), CW, S(6));
-                Theme.Fill(g, bar, Theme.Track, S(3));
-                Theme.Fill(g, new RectangleF(bar.X, bar.Y, (float)(bar.Width * Math.Max(0.03, Math.Min(1, cvProgress))), bar.Height), Theme.Accent, S(3));
+                Theme.Well(g, bar, S(3), s);
+                Theme.Bar(g, new RectangleF(bar.X, bar.Y, (float)(bar.Width * Math.Max(0.03, Math.Min(1, cvProgress))), bar.Height), Theme.Accent, S(3));
                 Button(g, button, "Cancel", GCancel, "cvcancel", () => { cvCts?.Cancel(); cvStatus = "Canceling…"; Invalidate(); }, false);
                 return;
             }
@@ -755,9 +753,7 @@ namespace Pour
             var field = CvNameField;
             if (CvShowsName)
             {
-                Theme.Fill(g, field, Theme.Field, S(9));
-                Edge(g, field, S(9));
-                if (cvName.Focused) Theme.Stroke(g, field, Theme.Accent, S(9), Math.Max(1, s));
+                Theme.FieldBox(g, field, S(9), s, cvName.Focused);
             }
             else
             {
@@ -1152,8 +1148,7 @@ namespace Pour
             }
 
             var field = CvPresetNameField;
-            Theme.Fill(g, field, Theme.Field, S(9));
-            Theme.Stroke(g, field, cvPresetName.Focused ? Theme.Accent : Theme.Border, S(9), Math.Max(1, s));
+            Theme.FieldBox(g, field, S(9), s, cvPresetName.Focused);
             Button(g, new Rectangle(card.Right - S(92), field.Y, S(80), field.Height), cvPresetBusy ? "Saving" : "Save", null, "cvsave", SavePreset, true,
                 !cvPresetBusy && cvPresetSource != null && cvPresetParts != SkinPart.None, true);
 
@@ -1178,8 +1173,7 @@ namespace Pour
         {
             string key = "cvpreset" + p.Id;
             bool hot = hover != null && (hover == key || hover == key + ":more" || hover == key + ":play");
-            Theme.Fill(g, r, hot ? Theme.CardHover : Theme.Card, S(9));
-            Edge(g, r, S(9));
+            Theme.Tile(g, r, hot ? Theme.CardHover : Theme.Card, S(9), s);
             AddHit(r, key, () => { CvUsePreset(p); CvShowTab(CvTab.Mix); });
             bool audio = (p.Parts & (SkinPart.Hitsounds | SkinPart.MenuAudio)) != 0;
             int right = r.Right - S(40) - (audio ? S(32) : 0);
@@ -1444,7 +1438,7 @@ namespace Pour
             {
                 float d = scrollGoal - scrollPx;
                 if (Math.Abs(d) < 0.6f) { scrollPx = scrollGoal; scrollAnim.Stop(); }
-                else scrollPx += d * 0.3f;
+                else scrollPx += d * Motion.Step(0.3f);
                 Invalidate();
             };
             all = items;
@@ -1610,7 +1604,7 @@ namespace Pour
                 int side = Math.Min(r.Width, r.Height) - (int)(6 * s);
                 g.DrawImage(picture, new Rectangle(r.X + (r.Width - side) / 2, r.Y + (r.Height - side) / 2, side, side));
             }
-            else if (e == null) TextRenderer.DrawText(g, "", icon, r, ink, mid);
+            else if (e == null) Icons.Glyph(g, "", icon, r, ink);
             else TextRenderer.DrawText(g, e.Name.Length > 0 ? char.ConvertFromUtf32(char.ConvertToUtf32(e.Name, 0)).ToUpperInvariant() : "?", letter, r, ink, mid);
         }
 
@@ -1648,7 +1642,7 @@ namespace Pour
                     if (multi)
                     {
                         var check = new Rectangle(x + S(2), y + (RowH - S(18)) / 2, S(18), S(18));
-                        if (on) { Theme.Fill(g, check, Theme.Accent, S(5)); TextRenderer.DrawText(g, "", fIcon, check, Theme.OnAccent, mid); }
+                        if (on) { Theme.Fill(g, check, Theme.Accent, S(5)); Icons.Glyph(g, "", fIcon, check, Theme.OnAccent); }
                         else Theme.Stroke(g, check, Theme.Dim, S(5), Math.Max(1, s));
                         x += S(30);
                     }

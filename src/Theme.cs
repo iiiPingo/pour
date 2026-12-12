@@ -10,51 +10,92 @@ namespace Pour
 {
     enum ThemeMode { Dark, Oled, Light }
 
+    // every colour the UI draws with, per theme. The premium look (Refill 1.4's, shared by the family): the page is a deep
+    // gradient lit by the accent; cards, buttons and pills are panes of glass over it (G* are see-through, drawn by
+    // Theme.Fill and Theme.Tile). Bg, Card, CardHi and the rest stay as solid stand-ins, so Theme.Fill knows which glass a
+    // colour means and a native control's BackColor stays a real colour.
     sealed class Palette
     {
         public ThemeMode Mode;
         public Color Bg, Nav, Card, CardSoft, CardHi, CardHover, Field, Selected, Border, Hairline,
-            Text, Sub, Dim, Track, Red, Green, MenuBack, MenuHi, MenuSep;
+            Text, Sub, Dim, Track, Red, Green, MenuBack, MenuHi, MenuSep, MenuEdge;
+        // the gradient: top and bottom of the page, how strongly the accent glows in the top right corner (A) and its
+        // partner colour in the bottom left (B), the side menu's shade, the lit edge of raised surfaces and the sunken well
+        public Color CanvasTop, CanvasBottom, NavShade, EdgeTop, EdgeBottom, Well;
+        public int GlowA, GlowB, Grain;
+        // see-through fills for the surface stand-ins (same order as the solid ones)
+        public Color GCard, GCardSoft, GCardHi, GCardHover, GSelected;
 
         static Color G(int v) => Color.FromArgb(v, v, v);
         static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        static Color W(int a) => Color.FromArgb(a, 255, 255, 255);
+        static Color K(int a) => Color.FromArgb(a, 0, 0, 0);
+
+        // a see-through colour laid over a solid one
+        public static Color Over(Color under, Color over)
+        {
+            float a = over.A / 255f;
+            return Color.FromArgb(255, (int)Math.Round(under.R + (over.R - under.R) * a), (int)Math.Round(under.G + (over.G - under.G) * a), (int)Math.Round(under.B + (over.B - under.B) * a));
+        }
+
+        // the solid stand-ins follow from the glass (each a different value, so a colour always says which surface it is)
+        Palette Done()
+        {
+            Bg = Color.FromArgb((int)(CanvasTop.R + (CanvasBottom.R - CanvasTop.R) * 0.45f), (int)(CanvasTop.G + (CanvasBottom.G - CanvasTop.G) * 0.45f), (int)(CanvasTop.B + (CanvasBottom.B - CanvasTop.B) * 0.45f));
+            Nav = Over(Bg, NavShade);
+            var used = new HashSet<int> { Bg.ToArgb(), Nav.ToArgb(), Field.ToArgb() };
+            Color Key(Color glass)
+            {
+                var c = Over(Bg, glass);
+                while (!used.Add(c.ToArgb())) c = Color.FromArgb(255, Math.Min(255, c.R + 1), c.G, c.B);
+                return c;
+            }
+            Card = Key(GCard); CardSoft = Key(GCardSoft); CardHi = Key(GCardHi); CardHover = Key(GCardHover); Selected = Key(GSelected);
+            return this;
+        }
 
         public static readonly Palette Dark = new Palette
         {
             Mode = ThemeMode.Dark,
-            Bg = G(32), Nav = G(27), Card = G(45), CardSoft = G(39), CardHi = G(52), CardHover = G(58),
-            Field = G(52), Selected = G(72), Border = G(62), Hairline = Color.Empty,
-            Text = G(242), Sub = G(170), Dim = G(120), Track = G(68),
-            Red = Color.FromArgb(240, 96, 96), Green = Color.FromArgb(76, 195, 138),
-            MenuBack = G(40), MenuHi = G(60), MenuSep = G(64),
-        };
+            CanvasTop = H(0x1E1C27), CanvasBottom = H(0x0E0D13), GlowA = 44, GlowB = 30, Grain = 5,
+            NavShade = K(92), EdgeTop = W(34), EdgeBottom = W(7), Well = K(70),
+            GCard = W(13), GCardSoft = W(7), GCardHi = W(21), GCardHover = W(23), GSelected = W(30),
+            Field = H(0x121118), Border = W(30), Hairline = W(17),
+            Text = H(0xF5F4F8), Sub = H(0xC6C4D0), Dim = H(0xBAB8C4), Track = W(24),
+            Red = Color.FromArgb(255, 160, 156), Green = Color.FromArgb(108, 214, 160),
+            MenuBack = H(0x1F1E27), MenuHi = H(0x2D2C36), MenuSep = H(0x302F3A), MenuEdge = H(0x383743),
+        }.Done();
 
-        // Discord Onyx style: pure black canvas, near-black raised surfaces, #1F1F24 hairlines
+        // OLED: still pure black, with a faint glow of the accent and near-black glass
         public static readonly Palette Oled = new Palette
         {
             Mode = ThemeMode.Oled,
-            Bg = H(0x000000), Nav = H(0x000000), Card = H(0x131316), CardSoft = H(0x0D0D10), CardHi = H(0x1A1A1E), CardHover = H(0x202026),
-            Field = H(0x1A1A1E), Selected = H(0x2A2A30), Border = H(0x1F1F24), Hairline = H(0x1F1F24),
-            Text = G(242), Sub = G(170), Dim = G(120), Track = H(0x2A2A30),
-            Red = Color.FromArgb(240, 96, 96), Green = Color.FromArgb(76, 195, 138),
-            MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
-        };
+            CanvasTop = H(0x000000), CanvasBottom = H(0x000000), GlowA = 26, GlowB = 16, Grain = 0,
+            NavShade = K(0), EdgeTop = W(30), EdgeBottom = W(9), Well = W(6),
+            GCard = W(10), GCardSoft = W(6), GCardHi = W(16), GCardHover = W(20), GSelected = W(26),
+            Field = H(0x0B0B0E), Border = W(32), Hairline = W(22),
+            Text = G(242), Sub = G(178), Dim = G(150), Track = W(26),
+            Red = Color.FromArgb(255, 112, 112), Green = Color.FromArgb(96, 206, 150),
+            MenuBack = H(0x0E0E12), MenuHi = H(0x1D1D23), MenuSep = H(0x24242B), MenuEdge = H(0x2A2A31),
+        }.Done();
 
-        // Minibar Light (Rose-Clay): #F7F1EF canvas, #FCF9F8 raised surfaces, #E4D7D3 hairlines
+        // Light: a soft white lit by the accent, frosted white cards
         public static readonly Palette Light = new Palette
         {
             Mode = ThemeMode.Light,
-            Bg = H(0xF7F1EF), Nav = H(0xF7F1EF), Card = H(0xFCF9F8), CardSoft = H(0xF4ECE9), CardHi = H(0xF9F4F2), CardHover = H(0xEFE6E3),
-            Field = H(0xFCF9F8), Selected = H(0xE4D7D3), Border = H(0xE4D7D3), Hairline = H(0xE4D7D3),
-            Text = H(0x1E1918), Sub = H(0x5E5350), Dim = H(0x7A6D69), Track = H(0xCFC0BC),
-            Red = H(0xC42B1C), Green = H(0x107C10),
-            MenuBack = H(0xFCF9F8), MenuHi = H(0xEFE6E3), MenuSep = H(0xE4D7D3),
-        };
+            CanvasTop = H(0xF8F7FC), CanvasBottom = H(0xE9E7F0), GlowA = 62, GlowB = 40, Grain = 4,
+            NavShade = W(120), EdgeTop = W(255), EdgeBottom = K(26), Well = K(10),
+            GCard = W(208), GCardSoft = W(140), GCardHi = W(240), GCardHover = W(170), GSelected = K(16),
+            Field = H(0xFFFFFF), Border = K(30), Hairline = K(22),
+            Text = H(0x18181D), Sub = H(0x4A4954), Dim = H(0x5A5964), Track = K(34),
+            Red = H(0xB3261E), Green = H(0x107C10),
+            MenuBack = H(0xFFFFFF), MenuHi = H(0xEFEEF4), MenuSep = H(0xE3E2E9), MenuEdge = H(0xDAD9E1),
+        }.Done();
 
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
     }
 
-    static class Theme
+    static partial class Theme
     {
         public static Palette P { get; private set; } = Palette.Dark;
         public static ThemeMode Mode => P.Mode;
@@ -84,6 +125,7 @@ namespace Pour
         public static Color MenuBack => P.MenuBack;
         public static Color MenuHi => P.MenuHi;
         public static Color MenuSep => P.MenuSep;
+        public static Color MenuEdge => P.MenuEdge;
 
         public static readonly Color Ink = Color.FromArgb(22, 22, 22);
         public static readonly Color DefaultAccent = Color.FromArgb(208, 100, 74); // #D0644A Pour terracotta
@@ -136,6 +178,7 @@ namespace Pour
 
         public static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
+        // Windows 11 frame: rounded corners, dark or light, and a border that reads as the glass's own edge
         public static void ApplyWindowChrome(IntPtr h)
         {
             if (h == IntPtr.Zero) return;
@@ -143,7 +186,8 @@ namespace Pour
             {
                 int round = 2; Native.DwmSetWindowAttribute(h, 33, ref round, 4);
                 int dark = IsLight ? 0 : 1; Native.DwmSetWindowAttribute(h, 20, ref dark, 4);
-                int border = ColorRef(Border); Native.DwmSetWindowAttribute(h, 34, ref border, 4);
+                int border = ColorRef(Palette.Over(P.CanvasTop, P.Mode == ThemeMode.Oled ? P.Border : P.Hairline)); Native.DwmSetWindowAttribute(h, 34, ref border, 4);
+                int cap = ColorRef(P.CanvasTop); Native.DwmSetWindowAttribute(h, 35, ref cap, 4);
             }
             catch { }
         }
@@ -181,10 +225,11 @@ namespace Pour
             return p;
         }
 
+        // a solid stand-in (Card, CardHover, Selected...) is drawn as its see-through glass; any other colour as it is
         public static void Fill(Graphics g, RectangleF r, Color c, float rad)
         {
             if (r.Width < 1 || r.Height < 1) return;
-            using (var p = Round(r, rad)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
+            using (var p = Round(r, rad)) using (var b = new SolidBrush(Glass(c))) g.FillPath(b, p);
         }
 
         public static void Stroke(Graphics g, RectangleF r, Color c, float rad, float w = 1)
@@ -358,7 +403,7 @@ namespace Pour
         public override Color ImageMarginGradientBegin => Back;
         public override Color ImageMarginGradientMiddle => Back;
         public override Color ImageMarginGradientEnd => Back;
-        public override Color MenuBorder => Theme.Border;
+        public override Color MenuBorder => Theme.MenuEdge;
         public override Color MenuItemBorder => Hi;
         public override Color MenuItemSelected => Hi;
         public override Color MenuItemSelectedGradientBegin => Hi;
@@ -389,8 +434,7 @@ namespace Pour
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             Theme.Crisp(e.Graphics);
-            TextRenderer.DrawText(e.Graphics, "\uE73E", Theme.Icon(9f, Fonts.PrimaryScale()), e.ImageRectangle, Theme.AccentText,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            Icons.Glyph(e.Graphics, "\uE73E", Theme.Icon(9f, Fonts.PrimaryScale()), e.ImageRectangle, Theme.AccentText);
         }
     }
 }

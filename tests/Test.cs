@@ -26,7 +26,16 @@ namespace Pour
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
             CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
             BsRedirect(Path.Combine(Path.GetFullPath(dir), "beatsnap-data"));    // never the real BeatSnap folder or presets
-            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); BeatSnapTests(dir); }
+            if (args.Length > 1 && (args[1] == "premium" || args[1] == "ui"))
+            {
+                // "ui": the window tests alone, for machines without PowerShell (the convert tests need it)
+                try { if (args[1] == "ui") { Pictures(dir); PinTests(dir); BeatSnapTests(dir); } SharedFeatureTests(dir); PremiumTests(dir); }
+                catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
+                o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
+                File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
+                return fails;
+            }
+            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); BeatSnapTests(dir); SharedFeatureTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
@@ -1301,7 +1310,7 @@ namespace Pour
                 Check("OLED settings draw black", b.GetPixel(2, p.Height / 2).ToArgb() == Color.Black.ToArgb());
             }
             p.ApplyTheme(false);
-            Check("back to Dark", Theme.Bg == darkBg && Theme.Hairline == Color.Empty);
+            Check("back to Dark", Theme.Bg == darkBg && Theme.P == Palette.Dark);
             js.Clear(); p.Relayout();
             Save(p, Path.Combine(dir, "main-empty-after.png"), false);
 

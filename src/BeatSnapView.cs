@@ -424,7 +424,7 @@ namespace Pour
             bool hot = hover == "bscredit";
             Color c = hot ? Theme.AccentText : Theme.Dim;
             TextRenderer.DrawText(g, text, fSmall, new Rectangle(r.X, r.Y, tw + S(2), r.Height), c, L);
-            TextRenderer.DrawText(g, GOpenLink, fIconSmall, new Rectangle(r.X + tw + S(6), r.Y, S(16), r.Height), c, C);
+            Icons.Glyph(g, GOpenLink, fIconSmall, new Rectangle(r.X + tw + S(6), r.Y, S(16), r.Height), c);
             AddHit(r, "bscredit", () => BsOpenRepo(), null, "Opens github.com/ISdook/osu-beatsnap in your browser");
             return y + S(30);
         }
@@ -444,8 +444,7 @@ namespace Pour
             bool diffs = ed.Ready && bsDiffs.Count > 1;
             var card = new Rectangle(CX, y, CW, S(56) + (diffs ? S(40) : 0));
             var top = new Rectangle(card.X, card.Y, card.Width, S(56));
-            Theme.Fill(g, card, hover == "bsmap" ? Theme.CardHover : Theme.Card, S(10));
-            Edge(g, card, S(10));
+            Theme.Tile(g, card, hover == "bsmap" ? Theme.CardHover : Theme.Card, S(10), s);
 
             var tile = new Rectangle(card.X + S(10), card.Y + S(8), S(40), S(40));
             if (bsBg != null && ed.Ready)
@@ -456,7 +455,7 @@ namespace Pour
             else
             {
                 Theme.Fill(g, tile, Theme.Field, S(8));
-                TextRenderer.DrawText(g, GGame, fIcon, tile, Theme.Sub, C);
+                Icons.Glyph(g, GGame, fIcon, tile, Theme.Sub);
             }
 
             string title, sub;
@@ -522,7 +521,7 @@ namespace Pour
 
             var hit = new Rectangle(row.X + S(104), row.Y + S(5), valR.X - S(8) - (row.X + S(104)), row.Height - S(10));
             var track = new Rectangle(hit.X + S(7), hit.Y + hit.Height / 2 - S(2), Math.Max(S(20), hit.Width - S(14)), S(4));
-            Theme.Fill(g, track, Theme.Track, S(2));
+            Theme.Well(g, track, S(2), s);
             int At(int v) => track.X + (int)Math.Round(track.Width * (v - sl.Min) / (float)(sl.Max - sl.Min));
             int a = At(neutral), z = At(sl.Value);
             if (enabled && a != z) Theme.Fill(g, new Rectangle(Math.Min(a, z), track.Y, Math.Abs(z - a), track.Height), Theme.Accent, S(2));
@@ -738,7 +737,7 @@ namespace Pour
         void PaintBsBar(Graphics g)
         {
             int top = Height - CvBarH;
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, NavW, top, W, top);
+            using (var p = new Pen(Theme.Hairline, Math.Max(1, s))) g.DrawLine(p, NavW, top, W, top);
             var line = new Rectangle(CX + S(2), top + S(8), CW - S(4), S(20));
             var button = new Rectangle(CX, top + S(74), CW, S(40));
 
@@ -746,8 +745,8 @@ namespace Pour
             {
                 TextRenderer.DrawText(g, bsStatus, fBody, line, Theme.Text, L);
                 var bar = new Rectangle(CX, top + S(46), CW, S(6));
-                Theme.Fill(g, bar, Theme.Track, S(3));
-                Theme.Fill(g, new RectangleF(bar.X, bar.Y, (float)(bar.Width * Math.Max(0.03, Math.Min(1, bsProgress))), bar.Height), Theme.Accent, S(3));
+                Theme.Well(g, bar, S(3), s);
+                Theme.Bar(g, new RectangleF(bar.X, bar.Y, (float)(bar.Width * Math.Max(0.03, Math.Min(1, bsProgress))), bar.Height), Theme.Accent, S(3));
                 Button(g, button, "Cancel", GCancel, "bscancel", () => { bsCts?.Cancel(); bsStatus = "Canceling…"; Invalidate(); }, false);
                 return;
             }

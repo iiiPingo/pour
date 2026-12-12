@@ -10,7 +10,8 @@
 - Sets up yt-dlp and ffmpeg on first run and keeps yt-dlp updated.
 - Paste an osu! map or skin link to import it into lazer or stable. Optional osu! Mode renders your latest replay to MP4.
 - osu! Mode also mixes skins: swap hitsounds, cursor or interface between them, save presets and apply tweaks. An optional BeatSnap add-on makes practice versions of maps.
-- Dark, OLED and Light themes.
+- Dark, OLED and Light themes with a deep gradient look, and they follow Minibar's "Apply theme to all apps".
+- Zoom from 80% to 150% (Settings, or Ctrl + mouse wheel), sharp on every screen even when they use different scaling.
 
 ## Install
 Get it from [Minibar](https://github.com/iiiPingo/minibar), or download the zip from [Releases](../../releases/latest), unzip it into its own folder and run `Pour.exe`. If SmartScreen warns, click **More info > Run anyway** (the exe is unsigned).

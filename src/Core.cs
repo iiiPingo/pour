@@ -32,8 +32,12 @@ namespace Pour
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
 
-        public static readonly int WM_SHOWPOUR = RegisterWindowMessage("Pour.ShowPanel.v1");
-        public static readonly int WM_EXITPOUR = RegisterWindowMessage("Pour.Exit.v1");   // "Pour.exe --exit" (Minibar's Stop / updates)
+        public static readonly int WM_SHOWPOUR = Msg("Pour.ShowPanel.v1");
+        public static readonly int WM_EXITPOUR = Msg("Pour.Exit.v1");   // "Pour.exe --exit" (Minibar's Stop / updates)
+        // Minibar's "Apply theme to all apps": it writes theme= and accent= into settings.ini, then broadcasts this
+        public static readonly int WM_MBTHEME = Msg("Minibar.Theme.v1");
+        // 0 when Windows can't give one (or off Windows, in the tests): every check below also tests != 0
+        static int Msg(string name) { try { return RegisterWindowMessage(name); } catch { return 0; } }
     }
 
     // ---------------------------------------------------------------- settings
@@ -62,6 +66,10 @@ namespace Pour
         public bool OsuMode = false;
         public bool NavExpanded = false;  // Win11 collapsible sidebar (collapsed icon rail by default)
         public bool KeepOnTop = false;    // the pin button: the window stays when you click away (missing or bad value = off)
+        public int Zoom = 100;            // Settings > Zoom (Ctrl + wheel): 80 to 150 percent on top of the screen's own scale
+        public bool Smooth = true;        // Settings > Smooth: off makes the sidebar and scrolling jump instead of glide
+        public static readonly int[] ZoomSteps = { 80, 90, 100, 110, 125, 150 };
+        public static int ClampZoom(int z) => Math.Max(ZoomSteps[0], Math.Min(ZoomSteps[ZoomSteps.Length - 1], z));
         internal string SaveTo = null;    // tests only: Save() writes here instead of the real settings file
         public int WindowX = int.MinValue;
         public int WindowY = int.MinValue;
@@ -91,7 +99,7 @@ namespace Pour
         public bool FirstRun;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour");
-        static string FilePath => Path.Combine(Dir, "settings.ini");
+        internal static string FilePath => Path.Combine(Dir, "settings.ini");
 
         public static Settings Load() => Load(FilePath);
 
@@ -146,6 +154,8 @@ namespace Pour
                         case "osulazerapp": s.OsuLazerApp = v; break;
                         case "osulaunch": s.OsuLaunch = v == "1"; break;
                         case "keepontop": s.KeepOnTop = v == "1"; break;
+                        case "zoom": if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int z)) s.Zoom = ClampZoom(z); break;
+                        case "smooth": s.Smooth = v != "0"; break;
                         case "lastupdate": if (long.TryParse(v, out long t)) s.LastUpdate = new DateTime(t); break;
                     }
                 }
@@ -178,6 +188,7 @@ namespace Pour
                     "osustoryboard=" + B(OsuStoryboard), "osucleanplay=" + B(OsuCleanPlay), "osuvolume=" + OsuVolume,
                     "osuview=" + OsuView, "osutarget=" + OsuTarget, "osumapvideo=" + B(OsuMapVideo), "osulazerapp=" + OsuLazerApp, "osulaunch=" + B(OsuLaunch),
                     "keepontop=" + B(KeepOnTop), "beatsnap=" + B(BeatSnap),
+                    "zoom=" + Zoom.ToString(CultureInfo.InvariantCulture), "smooth=" + B(Smooth),
                     "cvmode=" + (CvInPlace ? "inplace" : "copy"), "cvstable=" + B(CvStable), "cvosk=" + B(CvOsk)
                 }), Encoding.UTF8);
             }
