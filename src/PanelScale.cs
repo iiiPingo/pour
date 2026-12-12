@@ -190,12 +190,28 @@ namespace Pour
             var plus = new Rectangle(r.Right - S(14) - S(32), r.Y + S(7), S(32), S(28));
             var val = new Rectangle(plus.X - S(64), plus.Y, S(60), S(28));
             var minus = new Rectangle(val.X - S(36), plus.Y, S(32), S(28));
-            SmallButton(g, minus, "−", "zoomout", () => StepZoom(-1));
+            SmallButton(g, minus, "", "zoomout", () => StepZoom(-1));
+            PlusMinus(g, minus, false);
             bool hot = hover == "zoomreset";
             if (hot && z != 100) Theme.Fill(g, val, Theme.CardHover, S(7));
             TextRenderer.DrawText(g, z + "%", fBody, val, z >= max && z > 100 ? Theme.Sub : Theme.Text, C);
             AddHit(val, "zoomreset", () => SetZoom(100), tipText: "Back to 100%");
-            SmallButton(g, plus, "+", "zoomin", () => StepZoom(1));
+            SmallButton(g, plus, "", "zoomin", () => StepZoom(1));
+            PlusMinus(g, plus, true);
+        }
+
+        // drawn, so they sit dead centre in their button at every zoom (font glyphs ride low and differ in width)
+        void PlusMinus(Graphics g, Rectangle r, bool plus)
+        {
+            var keep = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, h = S(5);
+            using (var p = new Pen(Theme.Text, Math.Max(1.25f, 1.5f * s)) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+            {
+                g.DrawLine(p, cx - h, cy, cx + h, cy);
+                if (plus) g.DrawLine(p, cx, cy - h, cx, cy + h);
+            }
+            g.SmoothingMode = keep;
         }
     }
 }

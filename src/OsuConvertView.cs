@@ -470,7 +470,7 @@ namespace Pour
                     }
                 }
 
-                var chip = new Rectangle(r.Right - S(12) - S(220), r.Y + S(5), S(220), S(28));
+                var chip = new Rectangle(r.Right - S(14) - S(220), r.Y + S(5), S(220), S(28));
                 var which = part;
                 DropdownChip(g, chip, slot?.Label ?? "Keep", "cvslot" + (int)part, a => CvSlotMenu(which, a));
                 if (slot != null) Theme.Stroke(g, chip, Theme.Accent, S(8), Math.Max(1, s));

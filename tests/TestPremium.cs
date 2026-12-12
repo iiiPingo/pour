@@ -186,6 +186,11 @@ namespace Pour
                 SavePage(p, Path.Combine(pics, "zoom-" + z + "-downloads.png"), NavPage.Downloads);
                 Check("zoom " + z + "%: the window grows with it", Math.Abs(p.Width - w100 * z / 100f) <= 2 && Math.Abs(p.Height - h100 * z / 100f) <= 3);
                 SavePage(p, Path.Combine(pics, "zoom-" + z + "-settings.png"), NavPage.Settings);
+                // every control in Settings ends the same distance from its card's right edge
+                int change = p.HitForTest("changefolder").Right, upd = p.HitForTest("updatenow").Right, zin = p.HitForTest("zoomin").Right;
+                int theme = p.HitForTest("theme2").Right, par = p.HitForTest("par3").Right;
+                Check("zoom " + z + "%: buttons line up on the right (" + change + ", " + upd + ", " + zin + ")", change == zin && (upd == 0 || upd == zin));   // "Update now" may be scrolled out of view
+                Check("zoom " + z + "%: pickers line up with the buttons (" + theme + ", " + par + ", " + change + ")", theme == par && Math.Abs(theme - change) <= (int)Math.Ceiling(4 * p.ScaleForTest));
             }
             Check("zoom is saved", Settings.Load(st.SaveTo).Zoom == 150);
             p.SetZoom(100);

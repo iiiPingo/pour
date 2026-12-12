@@ -2278,7 +2278,7 @@ namespace Pour
             TextRenderer.DrawText(g, "Quality", fBody, new Rectangle(r3.X + S(14), r3.Y, S(60), r3.Height), Theme.Text, L);
             var qKeys = new[] { "1080p60", "720p60", "compact" };
             int qIdx = Math.Max(0, Array.IndexOf(qKeys, st.OsuQuality));
-            Segmented(g, new Rectangle(r3.Right - S(318), r3.Y + S(6), S(306), S(30)),
+            Segmented(g, new Rectangle(r3.Right - S(14) - S(306), r3.Y + S(6), S(306), S(30)),
                 new[] { "1080p60", "720p60", "Compact (Discord)" }, qIdx, "osuq",
                 i => { st.OsuQuality = qKeys[i]; st.Save(); Invalidate(); },
                 new[] { 0.25f, 0.25f, 0.50f }, true);
@@ -2615,7 +2615,7 @@ namespace Pour
             var c = Card(g, y + S(18), st.OsuMode ? 5 : 4, rh);
             var themeRow = new Rectangle(c.X, c.Y, c.Width, rh);
             RowText(g, themeRow, "Theme", "Dark, pure black OLED, or Light", S(174));
-            Segmented(g, new Rectangle(themeRow.Right - S(172), themeRow.Y + S(5), S(160), S(32)),
+            Segmented(g, new Rectangle(themeRow.Right - S(14) - S(160), themeRow.Y + S(5), S(160), S(32)),
                 new[] { "Dark", "OLED", "Light" }, (int)st.ThemeMode, "theme",
                 i => { st.ThemeMode = (ThemeMode)i; st.Save(); app.RefreshAppearance(); }, null, true);
 
@@ -2637,7 +2637,7 @@ namespace Pour
             Section(g, "SAVE TO", y);
             c = Card(g, y + S(18), 1, rh);
             RowText(g, c, "Download folder", ShortFolder(st.Folder), S(92));
-            SmallButton(g, new Rectangle(c.Right - S(84), c.Y + S(7), S(72), S(28)), "Change", "changefolder", app.ChangeFolder);
+            SmallButton(g, new Rectangle(c.Right - S(14) - S(72), c.Y + S(7), S(72), S(28)), "Change", "changefolder", app.ChangeFolder);
 
             // Downloads
             y = c.Bottom + S(7);
@@ -2649,7 +2649,7 @@ namespace Pour
                 () => { st.EmbedExtras = !st.EmbedExtras; st.Save(); });
             var par = new Rectangle(c.X, c.Y + rh * 2, c.Width, rh);
             RowText(g, par, "Downloads at once", "How many run together", S(150));
-            Segmented(g, new Rectangle(par.Right - S(142), par.Y + S(5), S(130), S(32)), new[] { "1", "2", "3", "4" }, st.Parallel - 1, "par",
+            Segmented(g, new Rectangle(par.Right - S(14) - S(130), par.Y + S(5), S(130), S(32)), new[] { "1", "2", "3", "4" }, st.Parallel - 1, "par",
                 i => { st.Parallel = i + 1; st.Save(); app.Dl.Pump(); Invalidate(); }, null, true);
 
             // App
@@ -2662,7 +2662,7 @@ namespace Pour
                 () => { st.AutoUpdate = !st.AutoUpdate; st.Save(); });
             var upd = new Rectangle(c.X, c.Y + rh * 2, c.Width, rh);
             RowText(g, upd, "Update yt-dlp", app.UpdateNote.Length > 0 ? app.UpdateNote : "If a site stops working", S(112));
-            SmallButton(g, new Rectangle(upd.Right - S(104), upd.Y + S(7), S(92), S(28)), "Update now", "updatenow", app.UpdateNow);
+            SmallButton(g, new Rectangle(upd.Right - S(14) - S(92), upd.Y + S(7), S(92), S(28)), "Update now", "updatenow", app.UpdateNow);
 
             settingsContentH = c.Bottom - yStart + S(6);
             for (int k = before; k < hits.Count; k++) hits[k].R = Rectangle.Intersect(hits[k].R, viewRect);

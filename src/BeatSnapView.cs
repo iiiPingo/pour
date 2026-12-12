@@ -854,7 +854,7 @@ namespace Pour
         void PaintBsAddonRow(Graphics g, Rectangle r)
         {
             const string title = "BeatSnap add-on";
-            var button = new Rectangle(r.Right - S(12) - S(76), r.Y + S(7), S(76), S(28));
+            var button = new Rectangle(r.Right - S(14) - S(76), r.Y + S(7), S(76), S(28));
             if (bsInstalling)
             {
                 RowText(g, r, title, bsInstallNote, S(96));
