@@ -1,6 +1,13 @@
 Pour - video & audio downloader for your tray
 =============================================
 
+NEW IN 1.13.0
+- New premium look: a deep gradient page, glass cards, lit accent buttons and sharp drawn icons in Dark, OLED and Light.
+- Zoom from 80% to 150% in Settings or with Ctrl and the mouse wheel. It stays sharp on screens with different scaling.
+- A switch for smooth scrolling and animations.
+- Follows Minibar's Apply theme to all apps.
+- Settings controls line up on the same right edge.
+
 NEW IN 1.12.0
 - New optional BeatSnap add-on for osu! Mode: make a practice version of a map with a different speed, HP, CS, AR or OD.
 - It is not installed unless you want it. Switch on osu! Mode, then click Install next to BeatSnap in Settings (about 0.5 MB). You can switch it off or uninstall it there.
