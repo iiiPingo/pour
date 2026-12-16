@@ -73,6 +73,7 @@ namespace Pour
             fLogo = Theme.Ui(Weight.Bold, 12f, s);
             fIcon = Theme.Icon(11f, s);
             fIconSmall = Theme.Icon(9.5f, s);
+            fNavIcon = Theme.Icon(Theme.NavIconPt, s);   // the side menu's icons, a size up from the small ones
         }
 
         // ------------------------------------------------------------ zoom (Settings > Zoom, Ctrl + wheel, Ctrl + / Ctrl - / Ctrl 0)
@@ -145,6 +146,7 @@ namespace Pour
                 navAnimating = false;
                 navAnim.Stop();
                 navWCurrent = TargetNavW;
+                StopFx();
                 hover = pressed = null;
                 Relayout();
             }
@@ -194,7 +196,7 @@ namespace Pour
             PlusMinus(g, minus, false);
             bool hot = hover == "zoomreset";
             if (hot && z != 100) Theme.Fill(g, val, Theme.CardHover, S(7));
-            TextRenderer.DrawText(g, z + "%", fBody, val, z >= max && z > 100 ? Theme.Sub : Theme.Text, C);
+            Centre.Text(g, z + "%", fBody, val, z >= max && z > 100 ? Theme.Sub : Theme.Text, C);
             AddHit(val, "zoomreset", () => SetZoom(100), tipText: "Back to 100%");
             SmallButton(g, plus, "", "zoomin", () => StepZoom(1));
             PlusMinus(g, plus, true);

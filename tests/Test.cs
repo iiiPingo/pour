@@ -29,13 +29,13 @@ namespace Pour
             if (args.Length > 1 && (args[1] == "premium" || args[1] == "ui"))
             {
                 // "ui": the window tests alone, for machines without PowerShell (the convert tests need it)
-                try { if (args[1] == "ui") { Pictures(dir); PinTests(dir); BeatSnapTests(dir); } SharedFeatureTests(dir); PremiumTests(dir); }
+                try { if (args[1] == "ui") { Pictures(dir); PinTests(dir); BeatSnapTests(dir); } SharedFeatureTests(dir); PremiumTests(dir); MotionTests(dir); }
                 catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
                 o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
                 File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
                 return fails;
             }
-            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); BeatSnapTests(dir); SharedFeatureTests(dir); }
+            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); BeatSnapTests(dir); SharedFeatureTests(dir); MotionTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());

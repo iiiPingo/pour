@@ -378,7 +378,7 @@ namespace Pour
             else
             {
                 string line = bsLoading ? "Opening…" : "Make a practice difficulty: change the speed, HP, CS, AR and OD of any map.";
-                TextRenderer.DrawText(g, line, fSmall, new Rectangle(CX + S(2), y, CW - S(4), S(36)), Theme.Dim, LWrap);
+                Centre.Text(g, line, fSmall, new Rectangle(CX + S(2), y, CW - S(4), S(36)), Theme.Dim, LWrap);
                 y += S(40);
                 y = PaintBsCredit(g, y) + S(4);
             }
@@ -402,8 +402,8 @@ namespace Pour
             Theme.Fill(g, pill, hover == "bslink" ? Theme.CardHover : Theme.Card, pill.Height / 2f);
             Theme.Stroke(g, pill, Theme.Border, pill.Height / 2f, Math.Max(1, s));
             using (var br = new SolidBrush(dot)) g.FillEllipse(br, pill.X + S(9), pill.Y + (pill.Height - S(8)) / 2, S(8), S(8));
-            TextRenderer.DrawText(g, word, fSmall, new Rectangle(pill.X + S(22), pill.Y, tw + S(8), pill.Height), live ? Theme.Text : Theme.Sub, L);
-            TextRenderer.DrawText(g, detail, fSmall, new Rectangle(pill.Right + S(8), pill.Y, CW - pill.Width - S(10), pill.Height),
+            Centre.Text(g, word, fSmall, new Rectangle(pill.X + S(22), pill.Y, tw + S(8), pill.Height), live ? Theme.Text : Theme.Sub, L);
+            Centre.Text(g, detail, fSmall, new Rectangle(pill.Right + S(8), pill.Y, CW - pill.Width - S(10), pill.Height),
                 link == BsLink.StableError ? Theme.Red : Theme.Dim, L);
             string tipText = link == BsLink.Lazer ? "In osu!lazer's editor use File, Export, For compatibility (.osz). Then drop that file here"
                 : link == BsLink.Stable ? "Connected. Pick a map in song select and it appears here"
@@ -423,7 +423,7 @@ namespace Pour
             var r = new Rectangle(CX + (CW - w) / 2, y + S(2), w, S(26));
             bool hot = hover == "bscredit";
             Color c = hot ? Theme.AccentText : Theme.Dim;
-            TextRenderer.DrawText(g, text, fSmall, new Rectangle(r.X, r.Y, tw + S(2), r.Height), c, L);
+            Centre.Text(g, text, fSmall, new Rectangle(r.X, r.Y, tw + S(2), r.Height), c, L);
             Icons.Glyph(g, GOpenLink, fIconSmall, new Rectangle(r.X + tw + S(6), r.Y, S(16), r.Height), c);
             AddHit(r, "bscredit", () => BsOpenRepo(), null, "Opens github.com/ISdook/osu-beatsnap in your browser");
             return y + S(30);
@@ -482,7 +482,7 @@ namespace Pour
             int tx = tile.Right + S(10), tw = card.Right - S(92) - tx;
             MixedText.Draw(g, title, Weight.Bold, 10f, s, new Rectangle(tx, card.Y + S(8), tw, S(21)), Theme.Text);
             if (Bidi.HasRtl(sub)) MixedText.Draw(g, sub, Weight.Medium, 8.75f, s, new Rectangle(tx, card.Y + S(30), tw, S(18)), subColor);
-            else TextRenderer.DrawText(g, sub, fSmall, new Rectangle(tx, card.Y + S(30), tw, S(18)), subColor, L);
+            else Centre.Text(g, sub, fSmall, new Rectangle(tx, card.Y + S(30), tw, S(18)), subColor, L);
             AddHit(top, "bsmap", () => BsBrowseMenu(top), null, "Pick a map from your Songs folder, a file or a folder");
             var browse = new Rectangle(card.Right - S(80), card.Y + S(14), S(68), S(28));
             SmallButton(g, browse, "Browse", "bsbrowse", () => BsBrowseMenu(browse));
@@ -500,15 +500,15 @@ namespace Pour
             Action<Rectangle> typeIt, bool? locked, Action<bool> setLock, bool enabled = true, string lockTip = null)
         {
             Color text = enabled ? Theme.Text : Theme.Dim;
-            if (string.IsNullOrEmpty(sub)) TextRenderer.DrawText(g, label, fBody, new Rectangle(row.X + S(14), row.Y, S(84), row.Height), text, L);
+            if (string.IsNullOrEmpty(sub)) Centre.Text(g, label, fBody, new Rectangle(row.X + S(14), row.Y, S(84), row.Height), text, L);
             else
             {
-                TextRenderer.DrawText(g, label, fBody, new Rectangle(row.X + S(14), row.Y + S(3), S(84), S(20)), text, L);
-                TextRenderer.DrawText(g, sub, fSmall, new Rectangle(row.X + S(14), row.Y + S(22), S(90), S(17)), Theme.Dim, L);
+                Centre.Text(g, label, fBody, new Rectangle(row.X + S(14), row.Y + S(3), S(84), S(20)), text, L);
+                Centre.Text(g, sub, fSmall, new Rectangle(row.X + S(14), row.Y + S(22), S(90), S(17)), Theme.Dim, L);
             }
             var lockR = new Rectangle(row.Right - S(40), row.Y + (row.Height - S(30)) / 2, S(32), S(30));
             var valR = new Rectangle(lockR.X - S(62), row.Y, S(58), row.Height);
-            TextRenderer.DrawText(g, valueText, fSmall, valR, !enabled ? Theme.Dim : changed ? Theme.AccentText : Theme.Sub, R);
+            Centre.Text(g, valueText, fSmall, valR, !enabled ? Theme.Dim : changed ? Theme.AccentText : Theme.Sub, R);
             if (enabled && typeIt != null) AddHit(valR, key + "v", () => typeIt(valR), null, "Click to type a value");
 
             if (locked.HasValue)
@@ -558,9 +558,9 @@ namespace Pour
             string now = Math.Abs(nb.Min - nb.Max) < 0.5m ? nb.Bpm.ToString("0", Inv) : nb.Min.ToString("0", Inv) + "-" + nb.Max.ToString("0", Inv);
             bool lockedBpm = ed.BpmLocked;
             if (hover == "bsbpm") Theme.Fill(g, Rectangle.Inflate(new Rectangle(r2.X, r2.Y, r2.Width - S(48), r2.Height), -S(3), -S(3)), Theme.CardHover, S(7));
-            TextRenderer.DrawText(g, "BPM", fBody, new Rectangle(r2.X + S(14), r2.Y, S(84), r2.Height), Theme.Text, L);
-            TextRenderer.DrawText(g, was + "  →", fSmall, new Rectangle(r2.X + S(104), r2.Y, S(104), r2.Height), Theme.Sub, R);
-            TextRenderer.DrawText(g, now + " bpm", fBold, new Rectangle(r2.X + S(214), r2.Y, r2.Width - S(214) - S(52), r2.Height), Math.Abs(ed.Rate - 1m) > 0.0001m ? Theme.AccentText : Theme.Text, L);
+            Centre.Text(g, "BPM", fBody, new Rectangle(r2.X + S(14), r2.Y, S(84), r2.Height), Theme.Text, L);
+            Centre.Text(g, was + "  →", fSmall, new Rectangle(r2.X + S(104), r2.Y, S(104), r2.Height), Theme.Sub, R);
+            Centre.Text(g, now + " bpm", fBold, new Rectangle(r2.X + S(214), r2.Y, r2.Width - S(214) - S(52), r2.Height), Math.Abs(ed.Rate - 1m) > 0.0001m ? Theme.AccentText : Theme.Text, L);
             AddHit(new Rectangle(r2.X, r2.Y, r2.Width - S(48), r2.Height), "bsbpm", () => BsType(new Rectangle(r2.Right - S(60), r2.Y, S(10), r2.Height), "New BPM", nb.Bpm.ToString("0", Inv), BsTypeBpm), null, "Click to type the BPM you want");
             var lr = new Rectangle(r2.Right - S(40), r2.Y + (r2.Height - S(30)) / 2, S(32), S(30));
             if (lockedBpm) Theme.Fill(g, Rectangle.Inflate(lr, -S(2), -S(2)), Theme.AccentSoft, S(7));
@@ -615,7 +615,7 @@ namespace Pour
             {
                 int gap = S(6), w = (b.Width - gap) / 2;
                 var r = new Rectangle(b.X + (i % 2) * (w + gap), b.Y + (i / 2) * S(33), w, S(28));
-                if (!enabled) { Theme.Fill(g, r, Theme.CardSoft, S(7)); TextRenderer.DrawText(g, text, fSmall, new Rectangle(r.X + S(6), r.Y, r.Width - S(12), r.Height), Theme.Dim, C); return; }
+                if (!enabled) { Theme.Fill(g, r, Theme.CardSoft, S(7)); Centre.Text(g, text, fSmall, new Rectangle(r.X + S(6), r.Y, r.Width - S(12), r.Height), Theme.Dim, C); return; }
                 OptionChip(g, r, text, on, key, () => { toggle(); BsChanged(); }, tip);
             }
             Chip(0, "Scale AR with rate", ed.ScaleAR, "bsscalear", () => ed.SetScaleAR(!ed.ScaleAR), "AR follows the rate like DoubleTime does", std);
@@ -654,8 +654,8 @@ namespace Pour
                 if (i > 0) CvRule(g, card, r.Y);
                 var main = new Rectangle(r.X, r.Y, r.Width - S(176), r.Height);
                 if (hover == "bsp" + i) Theme.Fill(g, Rectangle.Inflate(main, -S(3), -S(3)), Theme.CardHover, S(7));
-                TextRenderer.DrawText(g, p.Name, fBody, new Rectangle(r.X + S(14), r.Y + S(3), main.Width - S(14), S(20)), Theme.Text, L);
-                TextRenderer.DrawText(g, BsSummary(p), fSmall, new Rectangle(r.X + S(14), r.Y + S(22), main.Width - S(14), S(17)), Theme.Dim, L);
+                Centre.Text(g, p.Name, fBody, new Rectangle(r.X + S(14), r.Y + S(3), main.Width - S(14), S(20)), Theme.Text, L);
+                Centre.Text(g, BsSummary(p), fSmall, new Rectangle(r.X + S(14), r.Y + S(22), main.Width - S(14), S(17)), Theme.Dim, L);
                 AddHit(main, "bsp" + i, () => { ed.LoadProfile(n); BsChanged(); }, null, "Use this preset on the current map");
                 SmallButton(g, new Rectangle(r.Right - S(166), r.Y + S(8), S(48), S(28)), "Save", "bssave" + i, () => { ed.SaveProfile(n); BsPersist(); Invalidate(); });
                 SmallButton(g, new Rectangle(r.Right - S(112), r.Y + S(8), S(100), S(28)), "Rename", "bsren" + i, () =>
@@ -743,7 +743,7 @@ namespace Pour
 
             if (bsBusy)
             {
-                TextRenderer.DrawText(g, bsStatus, fBody, line, Theme.Text, L);
+                Centre.Text(g, bsStatus, fBody, line, Theme.Text, L);
                 var bar = new Rectangle(CX, top + S(46), CW, S(6));
                 Theme.Well(g, bar, S(3), s);
                 Theme.Bar(g, new RectangleF(bar.X, bar.Y, (float)(bar.Width * Math.Max(0.03, Math.Min(1, bsProgress))), bar.Height), Theme.Accent, S(3));
@@ -754,9 +754,9 @@ namespace Pour
 
             string problem = BsProblem();
             BsPlan plan = problem == null ? BsExport.Plan(bsEd) : null;
-            TextRenderer.DrawText(g, problem ?? "Makes “" + plan.Version + "”", fSmall, line, problem != null ? Theme.Sub : Theme.Text, L);
+            Centre.Text(g, problem ?? "Makes “" + plan.Version + "”", fSmall, line, problem != null ? Theme.Sub : Theme.Text, L);
             string hint = !bsEd.Ready ? "" : BsHint();
-            TextRenderer.DrawText(g, hint, fSmall, new Rectangle(CX + S(2), top + S(32), CW - S(4), S(34)), Theme.Dim, LWrap);
+            Centre.Text(g, hint, fSmall, new Rectangle(CX + S(2), top + S(32), CW - S(4), S(34)), Theme.Dim, LWrap);
 
             int resetW = S(96), gap = S(6);
             Button(g, new Rectangle(button.X, button.Y, resetW, button.Height), "Reset", GRetry, "bsresetbtn", BsReset, false, bsEd.Ready && bsEd.Different, true, tipText: "Back to the original map");
@@ -771,9 +771,9 @@ namespace Pour
             bool bad = bsFail != null;
             string head = bad ? bsFail : "Made “" + bsResult.Name + "”";
             string sub = bad ? "" : bsResult.Standalone ? "Open the .osz to import it into osu!" : "In osu! stable, go to song select and press F5";
-            TextRenderer.DrawText(g, head, fBold, new Rectangle(line.X, line.Y, line.Width - S(30), line.Height), bad ? Theme.Red : Theme.Green, L);
+            Centre.Text(g, head, fBold, new Rectangle(line.X, line.Y, line.Width - S(30), line.Height), bad ? Theme.Red : Theme.Green, L);
             IconButton(g, GCancel, new Rectangle(W - Pad - S(26), line.Y - S(3), S(26), S(26)), "bsdismiss", () => { bsResult = null; bsFail = null; Invalidate(); }, fIconSmall, tipText: "Back");
-            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(line.X, top + S(34), line.Width, S(34)), Theme.Sub, LWrap);
+            Centre.Text(g, sub, fSmall, new Rectangle(line.X, top + S(34), line.Width, S(34)), Theme.Sub, LWrap);
             if (bad) { Button(g, button, "Back", GBack, "bsback", () => { bsFail = null; Invalidate(); }, false); return; }
             int gap = S(6);
             string osz = bsResult.OszPath;

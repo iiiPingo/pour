@@ -342,7 +342,7 @@ namespace Pour
         {
             int w = TextRenderer.MeasureText(g, text, fSmall, Size.Empty, Measure).Width + S(6);
             var r = new Rectangle(W - Pad - w, y - S(2), w, S(20));
-            TextRenderer.DrawText(g, text, fSmall, r, hover == key ? Theme.Text : Theme.Sub, R);
+            Centre.Text(g, text, fSmall, r, hover == key ? Theme.Text : Theme.Sub, R);
             AddHit(r, key, click, null, tipText);
         }
 
@@ -436,7 +436,7 @@ namespace Pour
             else { title = cvTargets.Count + " skins"; sub = string.Join(", ", cvTargets.Select(t => t.Name)); }
             int tx = tile.Right + S(10), tw = card.Right - S(92) - tx;
             MixedText.Draw(g, title, Weight.Bold, 10f, s, new Rectangle(tx, card.Y + S(8), tw, S(21)), Theme.Text);
-            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(tx, card.Y + S(30), tw, S(18)), Theme.Sub, L);
+            Centre.Text(g, sub, fSmall, new Rectangle(tx, card.Y + S(30), tw, S(18)), Theme.Sub, L);
 
             AddHit(card, "cvtarget", () => CvPickTargets(card), null, "Pick one skin, or tick several to convert them together");
             var browse = new Rectangle(card.Right - S(80), card.Y + S(14), S(68), S(28));
@@ -455,7 +455,7 @@ namespace Pour
                 var r = new Rectangle(card.X, y + i * rh, card.Width, rh);
                 if (i > 0) CvRule(g, card, r.Y);
                 cvSlots.TryGetValue(part, out var slot);
-                TextRenderer.DrawText(g, OsuSkinManifest.Label(part), fBody, new Rectangle(r.X + S(14), r.Y, S(92), r.Height), slot != null ? Theme.Text : Theme.Sub, L);
+                Centre.Text(g, OsuSkinManifest.Label(part), fBody, new Rectangle(r.X + S(14), r.Y, S(92), r.Height), slot != null ? Theme.Text : Theme.Sub, L);
 
                 if (part == SkinPart.Hitsounds || part == SkinPart.MenuAudio)
                 {
@@ -496,9 +496,9 @@ namespace Pour
                 if (i > 0) CvRule(g, card, y);
                 string key = "cvgroup" + i;
                 if (hover == key) Theme.Fill(g, Rectangle.Inflate(h, -S(3), -S(3)), Theme.CardHover, S(7));
-                TextRenderer.DrawText(g, CvGroups[i], fBody, new Rectangle(h.X + S(14), h.Y, S(200), h.Height), Theme.Text, L);
+                Centre.Text(g, CvGroups[i], fBody, new Rectangle(h.X + S(14), h.Y, S(200), h.Height), Theme.Text, L);
                 int n = CvGroupCount(i);
-                if (n > 0) TextRenderer.DrawText(g, n + " on", fSmall, new Rectangle(h.Right - S(104), h.Y, S(64), h.Height), Theme.AccentText, R);
+                if (n > 0) Centre.Text(g, n + " on", fSmall, new Rectangle(h.Right - S(104), h.Y, S(64), h.Height), Theme.AccentText, R);
                 Icons.Glyph(g, cvOpen[i] ? "" : GChevron, fIconSmall, new Rectangle(h.Right - S(34), h.Y, S(20), h.Height), Theme.Sub);
                 int idx = i;
                 AddHit(h, key, () => { cvOpen[idx] = !cvOpen[idx]; Invalidate(); });
@@ -553,11 +553,11 @@ namespace Pour
                 (t.CursorPercent / 100f).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "x", "cvs:cursor", v => t.CursorPercent = v);
             var tri = new[] { "Keep", "On", "Off" };
             int y = b.Y + S(38);
-            TextRenderer.DrawText(g, "Grow on click", fBody, new Rectangle(b.X + S(2), y, S(130), S(34)), Theme.Text, L);
+            Centre.Text(g, "Grow on click", fBody, new Rectangle(b.X + S(2), y, S(130), S(34)), Theme.Text, L);
             Segmented(g, new Rectangle(b.Right - S(180), y + S(2), S(180), S(30)), tri, (int)t.CursorExpand, "cvexpand",
                 i => { t.CursorExpand = (TriState)i; CvChanged(); }, null, true);
             y += S(38);
-            TextRenderer.DrawText(g, "Rotate", fBody, new Rectangle(b.X + S(2), y, S(130), S(34)), Theme.Text, L);
+            Centre.Text(g, "Rotate", fBody, new Rectangle(b.X + S(2), y, S(130), S(34)), Theme.Text, L);
             Segmented(g, new Rectangle(b.Right - S(180), y + S(2), S(180), S(30)), tri, (int)t.CursorRotate, "cvrotate",
                 i => { t.CursorRotate = (TriState)i; CvChanged(); }, null, true);
             var chips = new Rectangle(b.X, y + S(38), b.Width, S(34));
@@ -568,7 +568,7 @@ namespace Pour
         void PaintCvColours(Graphics g, Rectangle b)
         {
             var t = cvTweaks;
-            TextRenderer.DrawText(g, "Combo colours", fBody, new Rectangle(b.X + S(2), b.Y, S(130), S(36)), Theme.Text, L);
+            Centre.Text(g, "Combo colours", fBody, new Rectangle(b.X + S(2), b.Y, S(130), S(36)), Theme.Text, L);
             for (int i = 0; i < 4; i++)
             {
                 int n = i;
@@ -581,8 +581,8 @@ namespace Pour
 
         void CvColourRow(Graphics g, Rectangle r, string label, Color? value, string key, Action<Color?> set)
         {
-            TextRenderer.DrawText(g, label, fBody, new Rectangle(r.X + S(2), r.Y, S(130), r.Height), Theme.Text, L);
-            TextRenderer.DrawText(g, value.HasValue ? Theme.Hex(value.Value) : "Keep", fSmall, new Rectangle(r.Right - S(140), r.Y, S(100), r.Height), Theme.Sub, R);
+            Centre.Text(g, label, fBody, new Rectangle(r.X + S(2), r.Y, S(130), r.Height), Theme.Text, L);
+            Centre.Text(g, value.HasValue ? Theme.Hex(value.Value) : "Keep", fSmall, new Rectangle(r.Right - S(140), r.Y, S(100), r.Height), Theme.Sub, R);
             CvSwatch(g, new Rectangle(r.Right - S(30), r.Y + S(3), S(30), S(30)), value, key, label, set);
         }
 
@@ -603,15 +603,15 @@ namespace Pour
             var t = cvTweaks;
             OptionChip(g, new Rectangle(b.X, b.Y + S(2), b.Width, S(28)), "Remove taiko, catch and mania files", t.StripModes, "cvstrip",
                 () => { t.StripModes = !t.StripModes; CvChanged(); }, "For people who only play osu! standard");
-            TextRenderer.DrawText(g, "Nested folders and a missing skin.ini are fixed anyway", fSmall,
+            Centre.Text(g, "Nested folders and a missing skin.ini are fixed anyway", fSmall,
                 new Rectangle(b.X + S(2), b.Y + S(34), b.Width, S(20)), Theme.Dim, L);
         }
 
         // a slider whose fill grows from its neutral value; right-click goes back to it
         void CvSlider(Graphics g, Rectangle row, string label, int value, int min, int max, int step, int neutral, string valueText, string key, Action<int> set)
         {
-            TextRenderer.DrawText(g, label, fBody, new Rectangle(row.X + S(2), row.Y, S(124), row.Height), Theme.Text, L);
-            TextRenderer.DrawText(g, valueText, fSmall, new Rectangle(row.Right - S(52), row.Y, S(52), row.Height), value == neutral ? Theme.Sub : Theme.AccentText, R);
+            Centre.Text(g, label, fBody, new Rectangle(row.X + S(2), row.Y, S(124), row.Height), Theme.Text, L);
+            Centre.Text(g, valueText, fSmall, new Rectangle(row.Right - S(52), row.Y, S(52), row.Height), value == neutral ? Theme.Sub : Theme.AccentText, R);
             var hit = new Rectangle(row.X + S(126), row.Y + S(5), row.Width - S(184), row.Height - S(10));
             var track = new Rectangle(hit.X + S(7), hit.Y + hit.Height / 2 - S(2), hit.Width - S(14), S(4));
             Theme.Well(g, track, S(2), s);
@@ -680,7 +680,7 @@ namespace Pour
 
             string hint = st.CvInPlace ? "A backup is saved first. Undo it any time in Backups"
                 : stableUsable && st.CvStable ? "In osu! stable, press Ctrl+Shift+Alt+S to reload skins" : "Open the .osk to import it into osu!";
-            TextRenderer.DrawText(g, hint, fSmall, new Rectangle(CX + S(2), card.Bottom + S(5), CW - S(4), S(18)), Theme.Dim, L);
+            Centre.Text(g, hint, fSmall, new Rectangle(CX + S(2), card.Bottom + S(5), CW - S(4), S(18)), Theme.Dim, L);
             return card.Bottom + S(23);
         }
 
@@ -688,8 +688,8 @@ namespace Pour
         {
             bool hot = enabled && hover == key;
             if (hot) Theme.Fill(g, Rectangle.Inflate(r, -S(3), -S(3)), Theme.CardHover, S(7));
-            TextRenderer.DrawText(g, title, fBody, new Rectangle(r.X + S(14), r.Y + S(4), r.Width - S(78), S(20)), enabled ? Theme.Text : Theme.Dim, L);
-            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(78), S(17)), enabled ? Theme.Sub : Theme.Dim, LPath);
+            Centre.Text(g, title, fBody, new Rectangle(r.X + S(14), r.Y + S(4), r.Width - S(78), S(20)), enabled ? Theme.Text : Theme.Dim, L);
+            Centre.Text(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(78), S(17)), enabled ? Theme.Sub : Theme.Dim, LPath);
             Switch(g, new Rectangle(r.Right - S(50), r.Y + (r.Height - S(20)) / 2, S(36), S(20)), on, hot);
             if (enabled) AddHit(r, key, () => { flip(); app.S.Save(); CvChanged(); });
         }
@@ -731,7 +731,7 @@ namespace Pour
 
             if (cvBusy)
             {
-                TextRenderer.DrawText(g, cvStatus, fBody, line, Theme.Text, L);
+                Centre.Text(g, cvStatus, fBody, line, Theme.Text, L);
                 var bar = new Rectangle(CX, top + S(46), CW, S(6));
                 Theme.Well(g, bar, S(3), s);
                 Theme.Bar(g, new RectangleF(bar.X, bar.Y, (float)(bar.Width * Math.Max(0.03, Math.Min(1, cvProgress))), bar.Height), Theme.Accent, S(3));
@@ -748,7 +748,7 @@ namespace Pour
             var r = CvRequest();
             string problem = OsuSkinConverter.Problem(r);
             string what = cvAudioNote.Length > 0 ? cvAudioNote : problem ?? CvChangeList();
-            TextRenderer.DrawText(g, what, fSmall, line, problem != null || cvAudioNote.Length > 0 ? Theme.Sub : Theme.Text, L);
+            Centre.Text(g, what, fSmall, line, problem != null || cvAudioNote.Length > 0 ? Theme.Sub : Theme.Text, L);
 
             var field = CvNameField;
             if (CvShowsName)
@@ -761,7 +761,7 @@ namespace Pour
                     : cvTargets.Count == 1 ? "Changes " + cvTargets[0].Name + " itself"
                     : r.InPlace ? "Changes all " + cvTargets.Count + " skins themselves"
                     : "Makes " + cvTargets.Count + " copies, like " + OsuSkinConverter.AutoName(r, cvTargets[0].Name);
-                TextRenderer.DrawText(g, detail, fSmall, new Rectangle(field.X + S(2), field.Y, field.Width - S(4), field.Height), Theme.Dim, L);
+                Centre.Text(g, detail, fSmall, new Rectangle(field.X + S(2), field.Y, field.Width - S(4), field.Height), Theme.Dim, L);
             }
 
             // saving the mix needs no target: it is what gets swapped and tweaked
@@ -831,9 +831,9 @@ namespace Pour
                 sub = failed.Count > 0 ? failed[0].Name + ": " + failed[0].Error
                     : note ?? (inPlace ? "The old one is in Backups" : done.Any(x => x.FolderPath != null) ? "In osu! press Ctrl+Shift+Alt+S to reload" : "Open the .osk to import it");
             }
-            TextRenderer.DrawText(g, head, fBold, new Rectangle(line.X, line.Y, line.Width - S(30), line.Height), bad ? Theme.Red : Theme.Green, L);
+            Centre.Text(g, head, fBold, new Rectangle(line.X, line.Y, line.Width - S(30), line.Height), bad ? Theme.Red : Theme.Green, L);
             IconButton(g, GCancel, new Rectangle(W - Pad - S(26), line.Y - S(3), S(26), S(26)), "cvdismiss", () => CvForgetResult(), fIconSmall, tipText: "Back");
-            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(line.X, top + S(34), line.Width, S(34)), Theme.Sub, LWrap);
+            Centre.Text(g, sub, fSmall, new Rectangle(line.X, top + S(34), line.Width, S(34)), Theme.Sub, LWrap);
 
             if (done.Count == 0) { Button(g, button, "Back", GBack, "cvback", () => CvForgetResult(), false); return; }
             var first = done[0];
@@ -1128,7 +1128,7 @@ namespace Pour
             var card = CvPresetCard;
             CvCardBox(g, card);
 
-            TextRenderer.DrawText(g, "From", fBody, new Rectangle(card.X + S(14), card.Y + S(8), S(48), S(28)), Theme.Text, L);
+            Centre.Text(g, "From", fBody, new Rectangle(card.X + S(14), card.Y + S(8), S(48), S(28)), Theme.Text, L);
             var chip = new Rectangle(card.X + S(66), card.Y + S(8), card.Width - S(66) - S(88), S(28));
             DropdownChip(g, chip, cvPresetSource?.Name ?? "Pick a skin", "cvsource", a =>
             {
@@ -1156,7 +1156,7 @@ namespace Pour
             Section(g, cvPresets.Count > 0 ? "PRESETS  " + cvPresets.Count : "PRESETS", listLabel);
             var state = CvBeginScroll(g, listLabel + S(20), Height - FooterH, out int y, out int first);
             if (cvPresets.Count == 0)
-                TextRenderer.DrawText(g, "No presets yet. Strip one from a skin above", fBody, new Rectangle(CX, y + S(20), CW, S(24)), Theme.Dim, C);
+                Centre.Text(g, "No presets yet. Strip one from a skin above", fBody, new Rectangle(CX, y + S(20), CW, S(24)), Theme.Dim, C);
             foreach (var p in cvPresets)
             {
                 var r = new Rectangle(CX, y, CW, S(50));
@@ -1166,7 +1166,7 @@ namespace Pour
             CvEndScroll(g, state, y, first);
 
             string note = cvPresetNote.Length > 0 ? cvPresetNote : cvPresets.Count > 0 ? "Click a preset to use it in Mix" : "Drop a skin here to take parts from it";
-            TextRenderer.DrawText(g, note, fSmall, new Rectangle(CX, Height - FooterH, CW, FooterH - S(6)), cvPresetError && cvPresetNote.Length > 0 ? Theme.Red : Theme.Dim, L);
+            Centre.Text(g, note, fSmall, new Rectangle(CX, Height - FooterH, CW, FooterH - S(6)), cvPresetError && cvPresetNote.Length > 0 ? Theme.Red : Theme.Dim, L);
         }
 
         void PaintCvPresetRow(Graphics g, SkinPreset p, Rectangle r)
@@ -1184,7 +1184,7 @@ namespace Pour
             string sub = p.Mix
                 ? string.Join("  ·  ", new[] { "Mix", groups, tweakText, p.Source.Length > 0 ? "from " + p.Source : "" }.Where(x => x.Length > 0))
                 : groups + "  ·  " + p.Files + (p.Files == 1 ? " file" : " files") + "  ·  from " + p.Source;
-            TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(12), r.Y + S(27), right - r.X - S(16), S(17)), Theme.Sub, L);
+            Centre.Text(g, sub, fSmall, new Rectangle(r.X + S(12), r.Y + S(27), right - r.X - S(16), S(17)), Theme.Sub, L);
             if (audio)
             {
                 string play = key + ":play";
@@ -1289,8 +1289,8 @@ namespace Pour
             var state = CvBeginScroll(g, S(110), Height - FooterH, out int y, out int first);
             if (cvBackups.Count == 0)
             {
-                TextRenderer.DrawText(g, "No backups yet", fBody, new Rectangle(CX, y + S(24), CW, S(24)), Theme.Dim, C);
-                TextRenderer.DrawText(g, "A skin changed in place is saved here first", fSmall, new Rectangle(CX, y + S(50), CW, S(20)), Theme.Dim, C);
+                Centre.Text(g, "No backups yet", fBody, new Rectangle(CX, y + S(24), CW, S(24)), Theme.Dim, C);
+                Centre.Text(g, "A skin changed in place is saved here first", fSmall, new Rectangle(CX, y + S(50), CW, S(20)), Theme.Dim, C);
             }
             foreach (var b in cvBackups)
             {
@@ -1300,7 +1300,7 @@ namespace Pour
                 CvCardBox(g, r);
                 string key = "cvbackup" + Path.GetFileName(b.Dir);
                 MixedText.Draw(g, b.Name, Weight.Medium, 10f, s, new Rectangle(r.X + S(12), r.Y + S(5), r.Width - S(132), S(21)), Theme.Text);
-                TextRenderer.DrawText(g, b.Created.ToString("MMM d, HH:mm") + "  ·  " + (b.IsFolder ? "skin folder" : ".osk file") + (b.Bytes > 0 ? "  ·  " + Fmt.Size(b.Bytes) : ""), fSmall,
+                Centre.Text(g, b.Created.ToString("MMM d, HH:mm") + "  ·  " + (b.IsFolder ? "skin folder" : ".osk file") + (b.Bytes > 0 ? "  ·  " + Fmt.Size(b.Bytes) : ""), fSmall,
                     new Rectangle(r.X + S(12), r.Y + S(27), r.Width - S(132), S(17)), Theme.Sub, L);
                 var backup = b;
                 SmallButton(g, new Rectangle(r.Right - S(112), r.Y + S(11), S(70), S(28)), "Restore", key, () => RestoreBackup(backup));
@@ -1310,7 +1310,7 @@ namespace Pour
             CvEndScroll(g, state, y, first);
 
             string note = cvBackupNote.Length > 0 ? cvBackupNote : "Restore puts the skin back exactly as it was";
-            TextRenderer.DrawText(g, note, fSmall, new Rectangle(CX, Height - FooterH, CW, FooterH - S(6)), cvBackupError && cvBackupNote.Length > 0 ? Theme.Red : Theme.Dim, L);
+            Centre.Text(g, note, fSmall, new Rectangle(CX, Height - FooterH, CW, FooterH - S(6)), cvBackupError && cvBackupNote.Length > 0 ? Theme.Red : Theme.Dim, L);
         }
 
         void CvBackupMenu(SkinBackup b, Rectangle anchor)
@@ -1598,14 +1598,14 @@ namespace Pour
             Theme.Fill(g, r, Theme.IsLight ? Color.FromArgb(66, 56, 53) : Theme.Field, 8 * s);
             const TextFormatFlags mid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping;
             var ink = Theme.IsLight ? Color.White : Theme.Sub;
-            if (count != null) TextRenderer.DrawText(g, count, letter, r, ink, mid);
+            if (count != null) Centre.Text(g, count, letter, r, ink, mid);
             else if (picture != null)
             {
                 int side = Math.Min(r.Width, r.Height) - (int)(6 * s);
                 g.DrawImage(picture, new Rectangle(r.X + (r.Width - side) / 2, r.Y + (r.Height - side) / 2, side, side));
             }
             else if (e == null) Icons.Glyph(g, "", icon, r, ink);
-            else TextRenderer.DrawText(g, e.Name.Length > 0 ? char.ConvertFromUtf32(char.ConvertToUtf32(e.Name, 0)).ToUpperInvariant() : "?", letter, r, ink, mid);
+            else Centre.Text(g, e.Name.Length > 0 ? char.ConvertFromUtf32(char.ConvertToUtf32(e.Name, 0)).ToUpperInvariant() : "?", letter, r, ink, mid);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1628,7 +1628,7 @@ namespace Pour
                 g.SetClip(list);
                 int off = (int)Math.Round(scrollPx);
                 if (shown.Count == 0)
-                    TextRenderer.DrawText(g, Scanning ? "Looking for your skins…" : all.Count == 0 ? "No skins found. Browse for one below" : "Nothing matches", fBody,
+                    Centre.Text(g, Scanning ? "Looking for your skins…" : all.Count == 0 ? "No skins found. Browse for one below" : "Nothing matches", fBody,
                         new Rectangle(list.X, list.Y + S(20), list.Width, S(24)), Theme.Dim, mid);
                 for (int i = Math.Max(0, off / RowH); i < shown.Count; i++)
                 {
@@ -1652,7 +1652,7 @@ namespace Pour
                     int bw = TextRenderer.MeasureText(g, item.Badge, fSmall, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + S(12);
                     var badge = new Rectangle(r.Right - bw - S(6), y + (RowH - S(18)) / 2, bw, S(18));
                     Theme.Fill(g, badge, Theme.Field, S(5));
-                    TextRenderer.DrawText(g, item.Badge, fSmall, badge, Theme.Sub, mid);
+                    Centre.Text(g, item.Badge, fSmall, badge, Theme.Sub, mid);
 
                     int tx = tile.Right + S(9), tw = Math.Max(1, badge.X - S(8) - tx);
                     string sub = !string.IsNullOrWhiteSpace(item.Author) ? "by " + item.Author : "";
@@ -1662,7 +1662,7 @@ namespace Pour
                     else
                     {
                         MixedText.Draw(g, item.Name, Weight.Medium, 9.5f, s, new Rectangle(tx, y + S(4), tw, S(19)), Theme.Text);
-                        TextRenderer.DrawText(g, sub, fSmall, new Rectangle(tx, y + S(23), tw, S(17)), Theme.Dim, left);
+                        Centre.Text(g, sub, fSmall, new Rectangle(tx, y + S(23), tw, S(17)), Theme.Dim, left);
                     }
                 }
                 g.Restore(state);
@@ -1674,12 +1674,12 @@ namespace Pour
                 }
 
                 using (var pen = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(pen, S(8), Height - S(46), Width - S(8), Height - S(46));
-                TextRenderer.DrawText(g, "Browse file or folder…", fBody, BrowseLink, hoverButton == "browse" ? Theme.Text : Theme.Sub, left);
+                Centre.Text(g, "Browse file or folder…", fBody, BrowseLink, hoverButton == "browse" ? Theme.Text : Theme.Sub, left);
                 if (multi)
                 {
                     var u = UseButton;
                     Theme.Fill(g, u, hoverButton == "use" ? Theme.AccentHover : Theme.Accent, S(8));
-                    TextRenderer.DrawText(g, picked.Count == 1 ? "Use 1 skin" : "Use " + picked.Count + " skins", fBold, u, Theme.OnAccent, mid);
+                    Centre.Text(g, picked.Count == 1 ? "Use 1 skin" : "Use " + picked.Count + " skins", fBold, u, Theme.OnAccent, mid);
                 }
             }
             catch (Exception ex) { Log.Crash(ex); }
@@ -1848,7 +1848,7 @@ namespace Pour
                 Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Theme.Border, S(8), Math.Max(1, s));
                 const TextFormatFlags left = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
                 const TextFormatFlags mid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-                TextRenderer.DrawText(g, title, fBold, new Rectangle(S(12), S(6), Width - S(24), S(24)), Theme.Text, left);
+                Centre.Text(g, title, fBold, new Rectangle(S(12), S(6), Width - S(24), S(24)), Theme.Text, left);
                 var f = Field;
                 Theme.Fill(g, f, Theme.Field, S(8));
                 Theme.Stroke(g, f, bad ? Theme.Red : Theme.Accent, S(8), Math.Max(1, s));
@@ -1868,11 +1868,11 @@ namespace Pour
                 {
                     var cr = ClearButton;
                     Theme.Fill(g, cr, hover == "clear" ? Theme.Selected : Theme.Field, S(7));
-                    TextRenderer.DrawText(g, "Keep", fSmall, cr, Theme.Text, mid);
+                    Centre.Text(g, "Keep", fSmall, cr, Theme.Text, mid);
                 }
                 var ok = Ok;
                 Theme.Fill(g, ok, hover == "ok" ? Theme.AccentHover : Theme.Accent, S(7));
-                TextRenderer.DrawText(g, "OK", fBold, ok, Theme.OnAccent, mid);
+                Centre.Text(g, "OK", fBold, ok, Theme.OnAccent, mid);
             }
             catch (Exception ex) { Log.Crash(ex); }
         }

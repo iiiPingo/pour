@@ -19,6 +19,7 @@
     <Compile Include="TestBeatSnap.cs" />
     <Compile Include="TestBeatSnapAddon.cs" />
     <Compile Include="TestPremium.cs" />
+    <Compile Include="TestMotion.cs" />
     <EmbeddedResource Include="..\src\fonts\*.ttf" LogicalName="fonts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\src\pour.ico" LogicalName="pour.ico" />
     <Reference Include="System.Windows.Forms" />

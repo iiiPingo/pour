@@ -207,7 +207,7 @@ namespace Pour
                     var br = new Rectangle(r.Right - bw - S(6), r.Y + (r.Height - bh) / 2, bw, bh);
                     Theme.Fill(g, br, sel ? Theme.AccentSoft : Theme.Field, S(5));
                     Theme.Stroke(g, br, sel ? Theme.Accent : Theme.Border, S(5), Math.Max(1, s));
-                    TextRenderer.DrawText(g, item.Badge, fBadge, br, sel ? Theme.AccentText : Theme.Sub,
+                    Centre.Text(g, item.Badge, fBadge, br, sel ? Theme.AccentText : Theme.Sub,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
                     rightUsed = bw + S(12);
                 }
@@ -246,7 +246,7 @@ namespace Pour
         readonly CrispTextBox url, osuUrl, clipFrom, clipTo;
         string osuInstallsLine = "";
         bool clipError;
-        Font fTitle, fBody, fBold, fSmall, fLabel, fIcon, fIconSmall, fNav, fLogo;
+        Font fTitle, fBody, fBold, fSmall, fLabel, fIcon, fIconSmall, fNav, fLogo, fNavIcon;
         readonly List<Hit> hits = new List<Hit>();
         readonly Timer anim;
         readonly Timer navAnim = new Timer { Interval = 15 };
@@ -258,6 +258,13 @@ namespace Pour
         internal const float CollapsedNavDp = 52f;
         internal const float ExpandedNavDp = 152f;
         internal const double NavAnimDurationMs = 180.0;
+
+        // the side menu's rows: bigger icons on taller, wider pills, so they are easy to see and hit
+        int NavSlotX => S(6);
+        int NavSlotW => S(40);
+        int NavRowTop => S(60);
+        int NavRowH => S(40);
+        int NavRowStep => S(44);
         float navWCurrent;
         float navAnimFrom, navAnimTo;
         long navAnimStartTick;
@@ -393,7 +400,7 @@ namespace Pour
                     Theme.Crisp(g);
                     using (var b = new SolidBrush(Theme.MenuBack)) g.FillRectangle(b, e.Bounds);
                     using (var p = new Pen(Theme.MenuEdge, 1)) g.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-                    TextRenderer.DrawText(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, C);
+                    Centre.Text(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, C);
                 }
                 catch { }
             };
@@ -810,6 +817,7 @@ namespace Pour
         void SwitchPage(NavPage next)
         {
             if (next == NavPage.Osu && !app.S.OsuMode) next = NavPage.Downloads;
+            BeginPageChange(activePage, next);
             activePage = next;
             bsAskRemove = false;
             if (next == NavPage.Settings)
@@ -842,6 +850,7 @@ namespace Pour
         {
             if (app.S.OsuView != view)
             {
+                if (activePage == NavPage.Osu) BeginPageChange(NavPage.Osu, NavPage.Osu, true);
                 // Convert and BeatSnap share one scroll position
                 if (view == "beatsnap" || app.S.OsuView == "beatsnap") { cvScrollPx = cvScrollGoal = 0; cvContentH = 0; }
                 app.S.OsuView = view;
@@ -1626,27 +1635,30 @@ namespace Pour
 
         void IconButton(Graphics g, string glyph, Rectangle r, string key, Action click, Font f = null, Color? color = null, string tipText = null)
         {
-            if (click != null && hover == key) Theme.Tile(g, r, pressed == key ? Theme.Selected : Theme.CardHover, S(7), s);
-            Icons.Glyph(g, glyph, f ?? fIcon, r, color ?? (click != null && hover == key ? Theme.Text : Theme.Sub));
+            float t = click != null ? HotT(key) : 0f;
+            if (click != null && hover == key && pressed == key) Theme.Tile(g, r, Theme.Selected, S(7), s);
+            else Theme.TileFaded(g, r, Theme.CardHover, S(7), s, t);
+            Icons.Glyph(g, glyph, f ?? fIcon, r, color ?? Theme.Mix(Theme.Sub, Theme.Text, t));
             if (click != null) AddHit(r, key, click, null, tipText);
         }
 
         void Button(Graphics g, Rectangle r, string text, string glyph, string key, Action click, bool primary, bool enabled = true, bool compact = false, bool inCard = false, string tipText = null)
         {
             bool hot = enabled && hover == key, down = hot && pressed == key;
+            float t = enabled ? HotT(key) : 0f;
             Color fg = !enabled ? Theme.Dim : primary ? Theme.OnAccent : Theme.Text;
             if (!enabled) Theme.Fill(g, r, Theme.CardSoft, S(9));
             else if (primary)
             {
                 // the juice: the accent as a lit gradient, glowing a little when the pointer is on it
-                if (hot && !down) Theme.Halo(g, r, S(9), Theme.Accent, S(5), 80);
-                Theme.AccentFill(g, r, S(9), down ? -0.6 : hot ? 1 : 0);
+                if (!down && t > 0.01f) Theme.Halo(g, r, S(9), Theme.Accent, S(5), (int)(80 * t));
+                Theme.AccentFill(g, r, S(9), down ? -0.6 : t);
             }
             else
             {
                 // glass: one step brighter inside a card, so it still reads as a button there
                 Color rest = inCard ? Theme.CardHi : Theme.Card;
-                Theme.Tile(g, r, down ? Theme.CardHover : hot ? Theme.Selected : rest, S(9), s);
+                Theme.Tile(g, r, down ? Theme.Glass(Theme.CardHover) : Theme.Between(rest, Theme.Selected, t), S(9), s);
             }
             var tf = compact ? fSmall : fBold;
             int tw = TextRenderer.MeasureText(g, text, tf, Size.Empty, Measure).Width;
@@ -1655,7 +1667,7 @@ namespace Pour
             int iw = glyph == null ? 0 : iconW + iconGap;
             int x = r.X + Math.Max(S(6), (r.Width - tw - iw) / 2);
             if (glyph != null) Icons.Glyph(g, glyph, fIconSmall, new Rectangle(x, r.Y, iconW, r.Height), fg);
-            TextRenderer.DrawText(g, text, tf, new Rectangle(x + iw, r.Y, Math.Min(tw + S(2), Math.Max(1, r.Right - S(6) - x - iw)), r.Height), fg, L);
+            Centre.Text(g, text, tf, new Rectangle(x + iw, r.Y, Math.Min(tw + S(2), Math.Max(1, r.Right - S(6) - x - iw)), r.Height), fg, L);
             if (enabled) AddHit(r, key, click, null, tipText);
         }
 
@@ -1675,24 +1687,26 @@ namespace Pour
                 var inner = Rectangle.Inflate(cell, -S(3), -S(3));
                 string k = key + i;
                 if (i == selected) Theme.Tile(g, inner, Theme.Selected, S(6), s);
-                else if (hover == k) Theme.Fill(g, inner, Theme.CardHover, S(6));
-                TextRenderer.DrawText(g, labels[i], i == selected ? fBold : fBody, cell, i == selected ? Theme.Text : Theme.Sub, C);
+                else Theme.Fill(g, inner, Theme.Faded(Theme.CardHover, HotT(k)), S(6));
+                Centre.Text(g, labels[i], i == selected ? fBold : fBody, cell, i == selected ? Theme.Text : Theme.Sub, C);
                 int idx = i;
                 AddHit(cell, k, () => pick(idx));
             }
         }
 
-        void Switch(Graphics g, Rectangle pill, bool on, bool hot)
+        void Switch(Graphics g, Rectangle pill, bool on, bool hot) => Switch(g, pill, on, hot ? 1f : 0f);
+
+        void Switch(Graphics g, Rectangle pill, bool on, float hotT)
         {
             // a sunken track that fills with the accent when on; the knob is a small lit bead
-            if (on) Theme.AccentFill(g, pill, pill.Height / 2f, hot ? 1 : 0);
+            if (on) Theme.AccentFill(g, pill, pill.Height / 2f, hotT);
             else Theme.Well(g, pill, pill.Height / 2f, s);
             float d = S(14);
             float kx = on ? pill.Right - S(3) - d : pill.X + S(3);
             var knob = new RectangleF(kx, pill.Y + (pill.Height - d) / 2f, d, d);
             using (var sh = new SolidBrush(Color.FromArgb(Theme.IsLight ? 40 : 70, 0, 0, 0)))
                 g.FillEllipse(sh, knob.X, knob.Y + Math.Max(1, s), d, d);
-            Color kc = on ? Color.White : hot ? Theme.Text : Theme.Mix(Theme.Sub, Theme.Text, 0.3f);
+            Color kc = on ? Color.White : Theme.Mix(Theme.Mix(Theme.Sub, Theme.Text, 0.3f), Theme.Text, hotT);
             if (Theme.IsLight && !on) kc = Color.White;
             using (var b = new SolidBrush(kc)) g.FillEllipse(b, knob);
             if (Theme.IsLight && !on) using (var pen = new Pen(Color.FromArgb(46, 0, 0, 0), Math.Max(1, s))) g.DrawEllipse(pen, knob);
@@ -1700,30 +1714,36 @@ namespace Pour
 
         void DropdownChip(Graphics g, Rectangle r, string label, string key, Action<Rectangle> open)
         {
-            bool hot = hover == key;
-            Theme.Tile(g, r, hot ? Theme.Selected : Theme.CardHi, S(8), s);
-            TextRenderer.DrawText(g, label, fSmall, new Rectangle(r.X + S(10), r.Y, r.Width - S(28), r.Height), Theme.Text, L);
+            Theme.Tile(g, r, Theme.Between(Theme.CardHi, Theme.Selected, HotT(key)), S(8), s);
+            Centre.Text(g, label, fSmall, new Rectangle(r.X + S(10), r.Y, r.Width - S(28), r.Height), Theme.Text, L);
             Icons.Glyph(g, GChevron, fIconSmall, new Rectangle(r.Right - S(22), r.Y, S(18), r.Height), Theme.Sub);
             AddHit(r, key, () => open(r));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
             try
             {
-                var g = e.Graphics;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                Theme.Crisp(g);
-                Theme.Canvas(g, new Size(Width, Height), e.ClipRectangle);   // borderless: the window is all client area
-                hits.Clear();
-
-                PaintNav(g);
-
-                if (activePage == NavPage.Downloads) PaintDownloads(g);
-                else if (activePage == NavPage.Osu) PaintOsu(g);
-                else PaintSettings(g);
+                PaintFrame(e.Graphics, e.ClipRectangle);
+                PaintPageFade(e.Graphics);
             }
             catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        // the whole panel: page picture, side menu, then the page itself (also drawn off screen for the page fade)
+        void PaintFrame(Graphics g, Rectangle clip)
+        {
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            Theme.Crisp(g);
+            Theme.Canvas(g, new Size(Width, Height), clip);   // borderless: the window is all client area
+            hits.Clear();
+
+            PaintNav(g);
+
+            if (activePage == NavPage.Downloads) PaintDownloads(g);
+            else if (activePage == NavPage.Osu) PaintOsu(g);
+            else PaintSettings(g);
         }
 
         internal static bool TopHeaderShowsFolderButton(bool osuMode) => !osuMode;
@@ -1762,20 +1782,20 @@ namespace Pour
             g.SetClip(navClip);
 
             // Top toggle: clean inner Pour glyph (no coloured squircle tile), matches nav pill hover/press
-            int slotW = S(38);
-            var topR = new Rectangle(S(7), S(10), Math.Max(slotW, navW - S(14)), S(38));
+            int slotW = NavSlotW, slotX = NavSlotX;
+            var topR = new Rectangle(slotX, S(10), Math.Max(slotW, navW - 2 * slotX), S(38));
             bool topHot = hover == "navtoggle", topDown = topHot && pressed == "navtoggle";
             if (topDown) Theme.Fill(g, topR, Theme.Selected, S(7));
-            else if (topHot) Theme.Fill(g, topR, Theme.CardHover, S(7));
+            else Theme.Fill(g, topR, Theme.Faded(Theme.CardHover, HotT("navtoggle")), S(7));
 
-            var glyphR = new RectangleF(S(7) + (slotW - S(20)) / 2f, S(10) + (S(38) - S(21)) / 2f, S(20), S(21));
+            var glyphR = new RectangleF(slotX + (slotW - S(20)) / 2f, S(10) + (S(38) - S(21)) / 2f, S(20), S(21));
             Color glyphColor = Theme.IsLight ? Theme.Text : Color.White;
             Theme.DrawDripper(g, glyphR, glyphColor, null);
 
             if (textT > 0.02f)
             {
                 Color brandFg = Theme.Mix(Theme.Nav, Theme.Text, textT);
-                TextRenderer.DrawText(g, "Pour", fLogo, new Rectangle(S(49), S(10), Math.Max(1, navW - S(56)), S(38)), brandFg, LClip);
+                Centre.Text(g, "Pour", fLogo, new Rectangle(S(49), S(10), Math.Max(1, navW - S(56)), S(38)), brandFg, LClip);
             }
             AddHit(topR, "navtoggle", ToggleSidebar, null, app.S.NavExpanded ? "Collapse sidebar" : "Expand sidebar");
 
@@ -1786,34 +1806,30 @@ namespace Pour
                 Tuple.Create(NavPage.Settings, "Settings", GSettings)
             };
 
+            // the chosen page's lit pill and accent bar: one shape that slides from row to row when you switch pages
+            float selPos = NavHighlightPos;
+            var sel = new Rectangle(slotX, NavRowTop + (int)Math.Round(selPos * NavRowStep), Math.Max(slotW, navW - 2 * slotX), NavRowH);
+            Theme.Tile(g, sel, Theme.CardHi, S(7), s);
+            var selBar = new Rectangle(sel.X, sel.Y + S(9), S(3), sel.Height - S(18));
+            Theme.Halo(g, selBar, S(1.5f), Theme.Accent, S(4), 90);
+            Theme.AccentFill(g, selBar, S(1.5f));
+
             for (int i = 0; i < navItems.Count; i++)
             {
                 var item = navItems[i];
-                var r = new Rectangle(S(7), S(60) + i * S(40), Math.Max(slotW, navW - S(14)), S(36));
+                var r = new Rectangle(slotX, NavRowTop + i * NavRowStep, Math.Max(slotW, navW - 2 * slotX), NavRowH);
                 bool active = activePage == item.Item1;
                 string key = "nav:" + item.Item1;
                 bool hot = hover == key, down = hot && pressed == key;
-                if (active)
-                {
-                    Theme.Tile(g, r, Theme.CardHi, S(7), s);
-                    var bar = new Rectangle(r.X, r.Y + S(8), S(3), r.Height - S(16));
-                    Theme.Halo(g, bar, S(1.5f), Theme.Accent, S(4), 90);
-                    Theme.AccentFill(g, bar, S(1.5f));
-                }
-                else if (down)
-                {
-                    Theme.Fill(g, r, Theme.Selected, S(7));
-                }
-                else if (hot)
-                {
-                    Theme.Fill(g, r, Theme.CardHover, S(7));
-                }
-                Color nc = active ? Theme.Text : Theme.Sub;
-                Icons.Glyph(g, item.Item3, fIconSmall, new Rectangle(S(7), r.Y, slotW, r.Height), nc);
+                float near = Math.Max(0f, 1f - Math.Abs(selPos - i));   // 1 where the highlight sits, 0 a row away
+                if (!active && down) Theme.Fill(g, r, Theme.Selected, S(7));
+                else if (!active) Theme.Fill(g, r, Theme.Faded(Theme.CardHover, HotT(key) * (1f - near)), S(7));
+                Color nc = Theme.Mix(Theme.Mix(Theme.Sub, Theme.Text, HotT(key) * 0.6f), Theme.Text, near);
+                Icons.Glyph(g, item.Item3, fNavIcon, new Rectangle(slotX, r.Y, slotW, r.Height), nc);
                 if (textT > 0.02f)
                 {
                     Color labelFg = Theme.Mix(Theme.Nav, nc, textT);
-                    TextRenderer.DrawText(g, item.Item2, fNav, new Rectangle(S(49), r.Y, Math.Max(1, navW - S(56)), r.Height), labelFg, LClip);
+                    Centre.Text(g, item.Item2, fNav, new Rectangle(S(49), r.Y, Math.Max(1, navW - S(56)), r.Height), labelFg, LClip);
                 }
                 var target = item.Item1;
                 AddHit(r, key, () => SwitchPage(target), null, !app.S.NavExpanded && !navAnimating ? item.Item2 : null);
@@ -1821,16 +1837,17 @@ namespace Pour
 
             // Bottom: Context-aware folder button (Downloads -> Poured videos, osu! -> Poured videos\osu)
             GetContextFolderMeta(activePage, app.S, out _, out string folderLabel, out string folderTip);
-            var fr = new Rectangle(S(7), Height - S(46), Math.Max(slotW, navW - S(14)), S(34));
+            var fr = new Rectangle(slotX, Height - S(10) - NavRowH, Math.Max(slotW, navW - 2 * slotX), NavRowH);
             bool fHot = hover == "navfolder", fDown = fHot && pressed == "navfolder";
+            float fT = HotT("navfolder");
             if (fDown) Theme.Fill(g, fr, Theme.Selected, S(7));
-            else if (fHot) Theme.Fill(g, fr, Theme.CardHover, S(7));
-            Color fc = fHot ? Theme.Text : Theme.Sub;
-            Icons.Glyph(g, GFolder, fIconSmall, new Rectangle(S(7), fr.Y, slotW, fr.Height), fc);
+            else Theme.Fill(g, fr, Theme.Faded(Theme.CardHover, fT), S(7));
+            Color fc = Theme.Mix(Theme.Sub, Theme.Text, fT);
+            Icons.Glyph(g, GFolder, fNavIcon, new Rectangle(slotX, fr.Y, slotW, fr.Height), fc);
             if (textT > 0.02f)
             {
                 Color folderFg = Theme.Mix(Theme.Nav, fc, textT);
-                TextRenderer.DrawText(g, folderLabel, fSmall, new Rectangle(S(49), fr.Y, Math.Max(1, navW - S(56)), fr.Height), folderFg, LClip);
+                Centre.Text(g, folderLabel, fSmall, new Rectangle(S(49), fr.Y, Math.Max(1, navW - S(56)), fr.Height), folderFg, LClip);
             }
             AddHit(fr, "navfolder", () => { if (activePage == NavPage.Osu) app.OpenOsuFolder(); else app.OpenFolder(); }, null,
                 !app.S.NavExpanded && !navAnimating ? folderTip : null);
@@ -1843,14 +1860,14 @@ namespace Pour
         {
             if (!TopHeaderShowsFolderButton(app.S.OsuMode))
             {
-                TextRenderer.DrawText(g, "Downloads", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
+                Centre.Text(g, "Downloads", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
                 PinButton(g, HeaderSlot(1));
                 IconButton(g, GCancel, HeaderSlot(0), "hide", Dismiss, fIconSmall, tipText: "Hide");
             }
             else
             {
                 Theme.DrawLogo(g, new RectangleF(CX, S(14), S(28), S(28)));
-                TextRenderer.DrawText(g, "Pour", fTitle, new Rectangle(CX + S(38), S(12), S(120), S(32)), Theme.Text, L);
+                Centre.Text(g, "Pour", fTitle, new Rectangle(CX + S(38), S(12), S(120), S(32)), Theme.Text, L);
                 PinButton(g, HeaderSlot(2));
                 IconButton(g, GFolder, new Rectangle(W - Pad - S(68), S(12), S(32), S(32)), "folder", app.OpenFolder, tipText: "Open Poured videos folder");
                 IconButton(g, GSettings, new Rectangle(W - Pad - S(32), S(12), S(32), S(32)), "settings", ShowSettings, tipText: "Settings");
@@ -1875,13 +1892,13 @@ namespace Pour
                 {
                     var f = ClipField(i);
                     Theme.FieldBox(g, f, S(9), s, (i == 0 ? clipFrom : clipTo).Focused, clipError);
-                    TextRenderer.DrawText(g, i == 0 ? "From" : "To", fSmall, new Rectangle(f.X + S(10), f.Y, S(34), f.Height), Theme.Sub, L);
+                    Centre.Text(g, i == 0 ? "From" : "To", fSmall, new Rectangle(f.X + S(10), f.Y, S(34), f.Height), Theme.Sub, L);
                 }
             }
             else if (st.Mp3)
             {
                 Theme.Tile(g, qr, Theme.Card, S(9), s);
-                TextRenderer.DrawText(g, st.EmbedExtras ? "Best audio, with cover" : "Best audio quality", fBody, qr, Theme.Sub, C);
+                Centre.Text(g, st.EmbedExtras ? "Best audio, with cover" : "Best audio quality", fBody, qr, Theme.Sub, C);
             }
             else
             {
@@ -1897,13 +1914,13 @@ namespace Pour
             var tr = new Rectangle(CX, S(200), S(170), S(28));
             bool plHot = hover == "pl" && !st.Gif, plOn = st.Playlist && !st.Gif;
             Switch(g, new Rectangle(CX, tr.Y + (tr.Height - S(20)) / 2, S(36), S(20)), plOn, plHot);
-            TextRenderer.DrawText(g, "Whole playlist", fBody, new Rectangle(CX + S(46), tr.Y, S(124), tr.Height), st.Gif ? Theme.Dim : plHot || plOn ? Theme.Text : Theme.Sub, L);
+            Centre.Text(g, "Whole playlist", fBody, new Rectangle(CX + S(46), tr.Y, S(124), tr.Height), st.Gif ? Theme.Dim : plHot || plOn ? Theme.Text : Theme.Sub, L);
             if (!st.Gif) AddHit(tr, "pl", () => { st.Playlist = !st.Playlist; st.Save(); Invalidate(); });
 
             if (app.Dl.Jobs.Any(j => j.Finished))
             {
                 var cr = new Rectangle(W - Pad - S(110), tr.Y, S(110), tr.Height);
-                TextRenderer.DrawText(g, "Clear finished", fSmall, cr, hover == "clear" ? Theme.Text : Theme.Sub, R);
+                Centre.Text(g, "Clear finished", fSmall, cr, hover == "clear" ? Theme.Text : Theme.Sub, R);
                 AddHit(cr, "clear", () => { app.Dl.ClearFinished(); ScrollTo(0); });
             }
 
@@ -1914,8 +1931,8 @@ namespace Pour
             if (jobs.Count == 0)
             {
                 var er = new Rectangle(CX, ListTop, CW, ListH);
-                TextRenderer.DrawText(g, "Nothing pouring yet", fBold, new Rectangle(er.X, er.Y + S(20), er.Width, S(24)), Theme.Sub, C);
-                TextRenderer.DrawText(g, "Copy a link, drop one here, or press Ctrl+Alt+D", fSmall, new Rectangle(er.X, er.Y + S(46), er.Width, S(20)), Theme.Dim, C);
+                Centre.Text(g, "Nothing pouring yet", fBold, new Rectangle(er.X, er.Y + S(20), er.Width, S(24)), Theme.Sub, C);
+                Centre.Text(g, "Copy a link, drop one here, or press Ctrl+Alt+D", fSmall, new Rectangle(er.X, er.Y + S(46), er.Width, S(20)), Theme.Dim, C);
             }
             else
             {
@@ -1957,15 +1974,15 @@ namespace Pour
             }
             var footColor = hover == "status" && app.StatusIsError ? Theme.Text : sc;
             if (Bidi.HasRtl(status)) MixedText.Draw(g, status, Weight.Medium, 8.75f, s, fr, footColor);
-            else TextRenderer.DrawText(g, status, fSmall, fr, footColor, LPath);
+            else Centre.Text(g, status, fSmall, fr, footColor, LPath);
             if (app.StatusIsError) AddHit(fr, "status", app.RetrySetup);
         }
 
         // ------------------------------------------------------------ osu! page (Stage 1 + Stage 2 o!rdr card)
         void DrawSlider(Graphics g, Rectangle row, string label, int value, string key, Action<int> setVal)
         {
-            TextRenderer.DrawText(g, label, fBody, new Rectangle(row.X + S(14), row.Y, S(86), row.Height), Theme.Text, L);
-            TextRenderer.DrawText(g, value + "%", fSmall, new Rectangle(row.Right - S(48), row.Y, S(36), row.Height), Theme.Sub, R);
+            Centre.Text(g, label, fBody, new Rectangle(row.X + S(14), row.Y, S(86), row.Height), Theme.Text, L);
+            Centre.Text(g, value + "%", fSmall, new Rectangle(row.Right - S(48), row.Y, S(36), row.Height), Theme.Sub, R);
 
             var hitR = new Rectangle(row.X + S(104), row.Y + S(6), row.Width - S(156), row.Height - S(12));
             int ty = hitR.Y + hitR.Height / 2 - S(2);
@@ -2011,7 +2028,7 @@ namespace Pour
             Icons.Glyph(g, on ? GCheck : "", fIconSmall, new Rectangle(r.X + S(6), r.Y, cw, r.Height), Theme.AccentText);
             int tx = on ? r.X + S(22) : r.X + S(6);
             int tw = on ? r.Width - S(28) : r.Width - S(12);
-            TextRenderer.DrawText(g, text, fSmall, new Rectangle(tx, r.Y, tw, r.Height), on ? Theme.Text : Theme.Sub, on ? L : C);
+            Centre.Text(g, text, fSmall, new Rectangle(tx, r.Y, tw, r.Height), on ? Theme.Text : Theme.Sub, on ? L : C);
             AddHit(r, key, toggle, null, tipText);
         }
 
@@ -2050,7 +2067,7 @@ namespace Pour
             using (var p = new Pen(Theme.Hairline, Math.Max(1, s)))
                 for (int i = 1; i < 3; i++) g.DrawLine(p, card.X + S(14), y + i * rh, card.Right - S(14), y + i * rh);
 
-            TextRenderer.DrawText(g, "Import to", fBody, new Rectangle(card.X + S(14), y, S(120), rh), Theme.Text, L);
+            Centre.Text(g, "Import to", fBody, new Rectangle(card.X + S(14), y, S(120), rh), Theme.Text, L);
             SmallButton(g, new Rectangle(card.Right - S(72), y + S(7), S(58), S(28)), "Folder", "osugetpath",
                 () => PickOsuFolderOverride("Pick the folder osu! or osu!lazer is installed in"));
             DropdownChip(g, new Rectangle(card.Right - S(186), y + S(7), S(108), S(28)),
@@ -2058,16 +2075,16 @@ namespace Pour
 
             var vr = new Rectangle(card.X, y + rh, card.Width, rh);
             bool vHot = hover == "osuvideo";
-            TextRenderer.DrawText(g, "Map background video", fBody, new Rectangle(vr.X + S(14), vr.Y, S(220), vr.Height), Theme.Text, L);
+            Centre.Text(g, "Map background video", fBody, new Rectangle(vr.X + S(14), vr.Y, S(220), vr.Height), Theme.Text, L);
             Switch(g, new Rectangle(vr.Right - S(50), vr.Y + (vr.Height - S(20)) / 2, S(36), S(20)), st.OsuMapVideo, vHot);
             AddHit(vr, "osuvideo", () => { st.OsuMapVideo = !st.OsuMapVideo; st.Save(); Invalidate(); }, null, "Off downloads maps without their video: smaller and faster");
 
             var lr = new Rectangle(card.X, y + rh * 2, card.Width, rh);
-            TextRenderer.DrawText(g, "Open lazer to import", fBody, new Rectangle(lr.X + S(14), lr.Y, S(220), lr.Height), Theme.Text, L);
+            Centre.Text(g, "Open lazer to import", fBody, new Rectangle(lr.X + S(14), lr.Y, S(220), lr.Height), Theme.Text, L);
             Switch(g, new Rectangle(lr.Right - S(50), lr.Y + (lr.Height - S(20)) / 2, S(36), S(20)), st.OsuLaunch, hover == "osulaunch");
             AddHit(lr, "osulaunch", () => { st.OsuLaunch = !st.OsuLaunch; st.Save(); Invalidate(); }, null, "Off: downloads wait until you open osu! yourself");
 
-            TextRenderer.DrawText(g, osuInstallsLine, fSmall, new Rectangle(CX + S(2), card.Bottom + S(5), CW - S(4), S(18)), Theme.Dim, L);
+            Centre.Text(g, osuInstallsLine, fSmall, new Rectangle(CX + S(2), card.Bottom + S(5), CW - S(4), S(18)), Theme.Dim, L);
 
             int top = card.Bottom + S(30);
             var jobs = app.Dl.Jobs.Where(j => j.IsOsu).ToList();
@@ -2075,12 +2092,12 @@ namespace Pour
             if (jobs.Any(j => j.Finished))
             {
                 var cr = new Rectangle(W - Pad - S(110), top - S(4), S(110), S(22));
-                TextRenderer.DrawText(g, "Clear finished", fSmall, cr, hover == "osuclear" ? Theme.Text : Theme.Sub, R);
+                Centre.Text(g, "Clear finished", fSmall, cr, hover == "osuclear" ? Theme.Text : Theme.Sub, R);
                 AddHit(cr, "osuclear", () => { foreach (var j in app.Dl.Jobs.Where(j => j.IsOsu && j.Finished).ToList()) app.Dl.Remove(j); });
             }
             int listTop = top + S(22);
             if (jobs.Count == 0)
-                TextRenderer.DrawText(g, "No osu! downloads yet", fBody, new Rectangle(CX, listTop + S(24), CW, S(24)), Theme.Dim, C);
+                Centre.Text(g, "No osu! downloads yet", fBody, new Rectangle(CX, listTop + S(24), CW, S(24)), Theme.Dim, C);
             else
             {
                 // the newest few; the whole list is on the Downloads page
@@ -2089,7 +2106,7 @@ namespace Pour
                     DrawRow(g, jobs[i], new Rectangle(CX - S(6), listTop + i * RowH + S(2), CW + S(12), RowH - S(4)));
             }
 
-            TextRenderer.DrawText(g, "Paste a map or skin link, or copy it and press Ctrl+Alt+D", fSmall,
+            Centre.Text(g, "Paste a map or skin link, or copy it and press Ctrl+Alt+D", fSmall,
                 new Rectangle(CX, Height - FooterH, CW, FooterH - S(6)), Theme.Dim, L);
         }
 
@@ -2105,9 +2122,9 @@ namespace Pour
             {
                 string title = !string.IsNullOrEmpty(osuReplayError) ? osuReplayError : "No .osr replay found";
                 string sub = "Click Refresh, Browse, or drop an .osr file here";
-                TextRenderer.DrawText(g, title, fBold, new Rectangle(card.X + S(14), card.Y + S(20), card.Width - S(28), S(24)),
+                Centre.Text(g, title, fBold, new Rectangle(card.X + S(14), card.Y + S(20), card.Width - S(28), S(24)),
                     !string.IsNullOrEmpty(osuReplayError) ? Theme.Red : Theme.Sub, C);
-                TextRenderer.DrawText(g, sub, fSmall, new Rectangle(card.X + S(14), card.Y + S(48), card.Width - S(28), S(20)), Theme.Dim, C);
+                Centre.Text(g, sub, fSmall, new Rectangle(card.X + S(14), card.Y + S(48), card.Width - S(28), S(20)), Theme.Dim, C);
             }
             else
             {
@@ -2115,15 +2132,15 @@ namespace Pour
                 int tagW = TextRenderer.MeasureText(g, srcTag, fSmall, Size.Empty, Measure).Width + S(16);
                 var tagR = new Rectangle(card.Right - S(14) - tagW, card.Y + S(10), tagW, S(22));
                 Theme.Fill(g, tagR, Theme.Field, S(6));
-                TextRenderer.DrawText(g, srcTag, fSmall, tagR, Theme.Sub, C);
+                Centre.Text(g, srcTag, fSmall, tagR, Theme.Sub, C);
 
                 MixedText.Draw(g, loadedReplay.DisplayMap, Weight.Bold, 10f, s, new Rectangle(card.X + S(14), card.Y + S(9), card.Width - S(34) - tagW, S(24)), Theme.Text);
 
                 if (!loadedReplay.IsStandard)
                 {
-                    TextRenderer.DrawText(g, loadedReplay.PlayerName + "  ·  " + loadedReplay.ModeName, fBody,
+                    Centre.Text(g, loadedReplay.PlayerName + "  ·  " + loadedReplay.ModeName, fBody,
                         new Rectangle(card.X + S(14), card.Y + S(36), card.Width - S(28), S(22)), Theme.Sub, L);
-                    TextRenderer.DrawText(g, "Only osu! standard replays are supported.", fSmall,
+                    Centre.Text(g, "Only osu! standard replays are supported.", fSmall,
                         new Rectangle(card.X + S(14), card.Y + S(62), card.Width - S(28), S(22)), Theme.Red, L);
                 }
                 else
@@ -2132,7 +2149,7 @@ namespace Pour
                     int modW = TextRenderer.MeasureText(g, mods, fLabel, Size.Empty, Measure).Width + S(14);
                     var modR = new Rectangle(card.X + S(14), card.Y + S(38), modW, S(22));
                     Theme.Fill(g, modR, Theme.AccentSoft, S(6));
-                    TextRenderer.DrawText(g, mods, fLabel, modR, Theme.AccentText, C);
+                    Centre.Text(g, mods, fLabel, modR, Theme.AccentText, C);
 
                     string stats = string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "{0}  ·  {1:0.00}%  ·  {2}x  ·  {3} miss",
@@ -2147,7 +2164,7 @@ namespace Pour
                         counts += "  ·  " + loadedReplay.TimestampUtc.ToLocalTime().ToString("MMM d, HH:mm");
                     if (!string.IsNullOrEmpty(loadedReplay.ShortHash))
                         counts += "  ·  #" + loadedReplay.ShortHash;
-                    TextRenderer.DrawText(g, counts, fSmall, new Rectangle(card.X + S(14), card.Y + S(66), card.Width - S(28), S(20)), Theme.Sub, L);
+                    Centre.Text(g, counts, fSmall, new Rectangle(card.X + S(14), card.Y + S(66), card.Width - S(28), S(20)), Theme.Sub, L);
                 }
             }
 
@@ -2183,7 +2200,7 @@ namespace Pour
 
             if (busy)
             {
-                TextRenderer.DrawText(g, osuStatus, fBody, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), S(22)), Theme.Text, L);
+                Centre.Text(g, osuStatus, fBody, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), S(22)), Theme.Text, L);
                 var br = new Rectangle(progCard.X + S(14), progCard.Y + S(40), progCard.Width - S(28), S(6));
                 Theme.Well(g, br, S(3), s);
                 if (osuProgress < 0)
@@ -2227,21 +2244,21 @@ namespace Pour
             }
             else if (osuIsError && !string.IsNullOrEmpty(osuStatus))
             {
-                TextRenderer.DrawText(g, osuStatus, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), progCard.Height - S(20)), Theme.Red, LWrap);
+                Centre.Text(g, osuStatus, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), progCard.Height - S(20)), Theme.Red, LWrap);
             }
             else if (!OsuEngine.Ready)
             {
-                TextRenderer.DrawText(g, string.IsNullOrEmpty(osuStatus) ? "danser-go not installed yet (~35 MB)" : osuStatus,
+                Centre.Text(g, string.IsNullOrEmpty(osuStatus) ? "danser-go not installed yet (~35 MB)" : osuStatus,
                     fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(116), S(20)), Theme.Text, L);
-                TextRenderer.DrawText(g, "Downloads automatically on first render",
+                Centre.Text(g, "Downloads automatically on first render",
                     fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(32), progCard.Width - S(116), S(18)), Theme.Dim, L);
                 SmallButton(g, new Rectangle(progCard.Right - S(98), progCard.Y + S(17), S(84), S(28)), "Set up", "osusetup", SetupDanserOnly);
             }
             else
             {
                 string msg = !string.IsNullOrEmpty(osuStatus) ? osuStatus : "Ready · saves to " + ShortFolder(OsuPaths.OsuOutputDir(app.S.Folder));
-                TextRenderer.DrawText(g, msg, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), S(20)), Theme.Sub, LPath);
-                TextRenderer.DrawText(g, "Reuses Pour's ffmpeg · GPU NVENC with CPU fallback",
+                Centre.Text(g, msg, fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(10), progCard.Width - S(28), S(20)), Theme.Sub, LPath);
+                Centre.Text(g, "Reuses Pour's ffmpeg · GPU NVENC with CPU fallback",
                     fSmall, new Rectangle(progCard.X + S(14), progCard.Y + S(33), progCard.Width - S(28), S(18)), Theme.Dim, L);
             }
 
@@ -2260,13 +2277,13 @@ namespace Pour
 
             // Row 1: osu! Source + discreet folder override
             var r1 = new Rectangle(setCard.X, y, setCard.Width, rh);
-            TextRenderer.DrawText(g, "osu! Source", fBody, new Rectangle(r1.X + S(14), r1.Y, S(120), r1.Height), Theme.Text, L);
+            Centre.Text(g, "osu! Source", fBody, new Rectangle(r1.X + S(14), r1.Y, S(120), r1.Height), Theme.Text, L);
             SmallButton(g, new Rectangle(r1.Right - S(72), r1.Y + S(7), S(58), S(28)), "Folder", "osupath", PickOsuFolderOverride);
             DropdownChip(g, new Rectangle(r1.Right - S(186), r1.Y + S(7), S(108), S(28)), OsuPaths.SourceLabel(ActiveOsuSource()), "osusrc", ShowSourceDropdown);
 
             // Row 2: Skin + compact '+' import (.osk) button
             var r2 = new Rectangle(setCard.X, y + rh, setCard.Width, rh);
-            TextRenderer.DrawText(g, "Skin", fBody, new Rectangle(r2.X + S(14), r2.Y, S(76), r2.Height), Theme.Text, L);
+            Centre.Text(g, "Skin", fBody, new Rectangle(r2.X + S(14), r2.Y, S(76), r2.Height), Theme.Text, L);
             DropdownChip(g, new Rectangle(r2.Right - S(226), r2.Y + S(7), S(178), S(28)), st.OsuSkin, "osuskin", ShowSkinDropdown);
             var addSkinR = new Rectangle(r2.Right - S(42), r2.Y + S(7), S(28), S(28));
             Theme.Tile(g, addSkinR, hover == "osuaddskin" ? Theme.Selected : Theme.CardHi, S(7), s);
@@ -2275,7 +2292,7 @@ namespace Pour
 
             // Row 3: Quality
             var r3 = new Rectangle(setCard.X, y + rh * 2, setCard.Width, rh);
-            TextRenderer.DrawText(g, "Quality", fBody, new Rectangle(r3.X + S(14), r3.Y, S(60), r3.Height), Theme.Text, L);
+            Centre.Text(g, "Quality", fBody, new Rectangle(r3.X + S(14), r3.Y, S(60), r3.Height), Theme.Text, L);
             var qKeys = new[] { "1080p60", "720p60", "compact" };
             int qIdx = Math.Max(0, Array.IndexOf(qKeys, st.OsuQuality));
             Segmented(g, new Rectangle(r3.Right - S(14) - S(306), r3.Y + S(6), S(306), S(30)),
@@ -2304,7 +2321,7 @@ namespace Pour
                 "Circle hitsounds only: mutes combo break and slider sounds, hides 50/100/miss");
 
             // Footer hint
-            TextRenderer.DrawText(g, "Drop an .osr replay or .osk skin onto this page", fSmall,
+            Centre.Text(g, "Drop an .osr replay or .osk skin onto this page", fSmall,
                 new Rectangle(CX, Height - FooterH, CW, FooterH - S(6)), Theme.Dim, L);
         }
 
@@ -2470,7 +2487,7 @@ namespace Pour
             else
             {
                 rightW = TextRenderer.MeasureText(g, right, fBold, Size.Empty, Measure).Width + S(10);
-                TextRenderer.DrawText(g, right, fBold, top, rc, R);
+                Centre.Text(g, right, fBold, top, rc, R);
             }
             if (j.NeedsBrowser)
             {
@@ -2539,7 +2556,7 @@ namespace Pour
 
         // ------------------------------------------------------------ Settings page
         void Section(Graphics g, string text, int y) =>
-            TextRenderer.DrawText(g, text, fLabel, new Rectangle(CX + S(2), y, CW, S(18)), Theme.Dim, L);
+            Centre.Text(g, text, fLabel, new Rectangle(CX + S(2), y, CW, S(18)), Theme.Dim, L);
 
         Rectangle Card(Graphics g, int y, int rows, int rowH)
         {
@@ -2552,25 +2569,24 @@ namespace Pour
 
         void RowText(Graphics g, Rectangle r, string title, string sub, int rightSpace)
         {
-            TextRenderer.DrawText(g, title, fBody, new Rectangle(r.X + S(14), r.Y + S(4), r.Width - S(14) - rightSpace, S(20)), Theme.Text, L);
+            Centre.Text(g, title, fBody, new Rectangle(r.X + S(14), r.Y + S(4), r.Width - S(14) - rightSpace, S(20)), Theme.Text, L);
             if (Bidi.HasRtl(sub)) MixedText.Draw(g, sub, Weight.Medium, 8.75f, s, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(14) - rightSpace, S(17)), Theme.Sub);
-            else TextRenderer.DrawText(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(14) - rightSpace, S(17)), Theme.Sub, LPath);
+            else Centre.Text(g, sub, fSmall, new Rectangle(r.X + S(14), r.Y + S(23), r.Width - S(14) - rightSpace, S(17)), Theme.Sub, LPath);
         }
 
         void ToggleRow(Graphics g, Rectangle r, string title, string sub, string key, bool on, Action flip)
         {
-            bool hot = hover == key;
-            if (hot) Theme.Fill(g, Rectangle.Inflate(r, -S(3), -S(3)), Theme.CardHover, S(7));
+            float t = HotT(key);
+            Theme.Fill(g, Rectangle.Inflate(r, -S(3), -S(3)), Theme.Faded(Theme.CardHover, t), S(7));
             RowText(g, r, title, sub, S(64));
-            Switch(g, new Rectangle(r.Right - S(14) - S(36), r.Y + (r.Height - S(20)) / 2, S(36), S(20)), on, hot);
+            Switch(g, new Rectangle(r.Right - S(14) - S(36), r.Y + (r.Height - S(20)) / 2, S(36), S(20)), on, t);
             AddHit(r, key, () => { flip(); Invalidate(); });
         }
 
         void SmallButton(Graphics g, Rectangle r, string text, string key, Action click)
         {
-            bool hot = hover == key;
-            Theme.Tile(g, r, hot ? Theme.Selected : Theme.CardHi, S(7), s);
-            TextRenderer.DrawText(g, text, fSmall, r, Theme.Text, C);
+            Theme.Tile(g, r, Theme.Between(Theme.CardHi, Theme.Selected, HotT(key)), S(7), s);
+            Centre.Text(g, text, fSmall, r, Theme.Text, C);
             AddHit(r, key, click);
         }
 
@@ -2586,14 +2602,14 @@ namespace Pour
 
             if (st.OsuMode)
             {
-                TextRenderer.DrawText(g, "Settings", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
+                Centre.Text(g, "Settings", fTitle, new Rectangle(CX, S(12), S(200), S(32)), Theme.Text, L);
                 PinButton(g, HeaderSlot(1));
                 IconButton(g, GCancel, HeaderSlot(0), "hide", Dismiss, fIconSmall, tipText: "Hide");
             }
             else
             {
                 IconButton(g, GBack, new Rectangle(CX - S(4), S(12), S(32), S(32)), "back", ShowMain, fIconSmall, tipText: "Back");
-                TextRenderer.DrawText(g, "Settings", fTitle, new Rectangle(CX + S(36), S(12), S(200), S(32)), Theme.Text, L);
+                Centre.Text(g, "Settings", fTitle, new Rectangle(CX + S(36), S(12), S(200), S(32)), Theme.Text, L);
                 PinButton(g, HeaderSlot(0));
             }
 
@@ -2612,25 +2628,24 @@ namespace Pour
 
             // Appearance
             Section(g, "APPEARANCE", y);
-            var c = Card(g, y + S(18), st.OsuMode ? 5 : 4, rh);
-            var themeRow = new Rectangle(c.X, c.Y, c.Width, rh);
-            RowText(g, themeRow, "Theme", "Dark, pure black OLED, or Light", S(174));
-            Segmented(g, new Rectangle(themeRow.Right - S(14) - S(160), themeRow.Y + S(5), S(160), S(32)),
-                new[] { "Dark", "OLED", "Light" }, (int)st.ThemeMode, "theme",
-                i => { st.ThemeMode = (ThemeMode)i; st.Save(); app.RefreshAppearance(); }, null, true);
+            // the theme and accent pickers, then the rest of Appearance in its own card
+            var pc = new Rectangle(CX, y + S(18), CW, PickersHeight);
+            Theme.Tile(g, pc, Theme.Card, S(10), s);
+            PaintPickers(g, pc);
+            var c = Card(g, pc.Bottom + S(8), st.OsuMode ? 4 : 3, rh);
 
-            ToggleRow(g, new Rectangle(c.X, c.Y + rh, c.Width, rh), "osu! Mode", "Pink theme + local replay MP4 renderer", "osumode", st.OsuMode,
+            ToggleRow(g, new Rectangle(c.X, c.Y, c.Width, rh), "osu! Mode", "Pink theme + local replay MP4 renderer", "osumode", st.OsuMode,
                 () =>
                 {
                     st.OsuMode = !st.OsuMode;
                     st.Save();
                     app.RefreshAppearance();
                 });
-            int ar = 2;
+            int ar = 1;
             if (st.OsuMode) PaintBsAddonRow(g, new Rectangle(c.X, c.Y + rh * ar++, c.Width, rh));
             ZoomRow(g, new Rectangle(c.X, c.Y + rh * ar++, c.Width, rh));
             ToggleRow(g, new Rectangle(c.X, c.Y + rh * ar, c.Width, rh), "Smooth scrolling and animations", "Off: lists and the side menu jump straight there", "smooth", st.Smooth,
-                () => { st.Smooth = Motion.Smooth = !st.Smooth; st.Save(); });
+                () => { st.Smooth = Motion.Smooth = !st.Smooth; st.Save(); if (!st.Smooth) StopFx(); });
 
             // Save to
             y = c.Bottom + S(7);
@@ -2678,7 +2693,7 @@ namespace Pour
 
             // footer
             var ex = new Rectangle(W - Pad - S(84), Height - S(36), S(84), S(28));
-            TextRenderer.DrawText(g, "Exit Pour", fSmall, ex, hover == "exit" ? Theme.Red : Theme.Sub, R);
+            Centre.Text(g, "Exit Pour", fSmall, ex, hover == "exit" ? Theme.Red : Theme.Sub, R);
             AddHit(ex, "exit", app.ExitSoon);
         }
 
@@ -2687,7 +2702,7 @@ namespace Pour
         {
             var h = FindHit(p);
             string k = h?.Key;
-            if (k != hover) { hover = k; Invalidate(); }
+            if (k != hover) { string old = hover; hover = k; HoverChanged(old, k); Invalidate(); }
             string newTip = h?.Tip;
             if (newTip != activeTip)
             {
@@ -2741,6 +2756,7 @@ namespace Pour
             base.OnMouseLeave(e);
             if (sliderDragKey == null && !windowDragging && hover != null)
             {
+                HoverChanged(hover, null);
                 hover = null;
                 if (activeTip != null) { activeTip = null; try { tip.SetToolTip(this, ""); } catch { } }
                 Invalidate();
@@ -2853,6 +2869,7 @@ namespace Pour
                 try { tip?.Dispose(); } catch { }
                 try { anim?.Dispose(); } catch { }
                 try { navAnim?.Dispose(); } catch { }
+                try { StopFx(); fx?.Dispose(); } catch { }
                 try { scrollAnim?.Dispose(); } catch { }
                 try { osuPoll?.Stop(); osuPoll?.Dispose(); } catch { }
                 try { StopConvert(); CvDisposeThumbs(); } catch { }
@@ -2865,26 +2882,37 @@ namespace Pour
 
         void ScrollTo(int px) { scrollAnim.Stop(); scrollGoal = scrollPx = px; Invalidate(); }
 
+        // eases the list towards where the wheel sent it; time based, so it moves at the same speed whatever the timer's real rate
+        double scrollLastMs;
+        float ScrollK()
+        {
+            double now = NowMs, dt = now - scrollLastMs;
+            scrollLastMs = now;
+            if (dt <= 0 || dt > 60) dt = 15;
+            return Motion.Smooth ? 1f - (float)Math.Pow(0.7, dt / 15.0) : 1f;
+        }
+
         void ScrollStep()
         {
             bool more = false;
+            float k = ScrollK();
             if (activePage == NavPage.Downloads)
             {
                 float d = scrollGoal - scrollPx;
                 if (Math.Abs(d) < 0.6f) scrollPx = scrollGoal;
-                else { scrollPx += d * Motion.Step(0.3f); more = true; }
+                else { scrollPx += d * k; more = true; }
             }
             else if (OsuConvertView || OsuBeatSnapView)
             {
                 float d = cvScrollGoal - cvScrollPx;
                 if (Math.Abs(d) < 0.6f) cvScrollPx = cvScrollGoal;
-                else { cvScrollPx += d * Motion.Step(0.3f); more = true; }
+                else { cvScrollPx += d * k; more = true; }
             }
             else if (activePage == NavPage.Settings)
             {
                 float d = scrollSetGoal - scrollSetPx;
                 if (Math.Abs(d) < 0.6f) scrollSetPx = scrollSetGoal;
-                else { scrollSetPx += d * Motion.Step(0.3f); more = true; }
+                else { scrollSetPx += d * k; more = true; }
             }
             if (!more) scrollAnim.Stop();
             Invalidate();
@@ -2903,7 +2931,7 @@ namespace Pour
             if (activePage == NavPage.Downloads)
             {
                 scrollGoal = Math.Max(0, Math.Min(MaxScrollPx, scrollGoal - e.Delta * RowH / 120f));
-                if (!scrollAnim.Enabled) scrollAnim.Start();
+                if (!scrollAnim.Enabled) { scrollLastMs = NowMs - 15; scrollAnim.Start(); }
             }
             else if (activePage == NavPage.Osu && (hover == "osudim" || hover == "osuvol"))
             {
@@ -2918,12 +2946,12 @@ namespace Pour
             else if (OsuConvertView || OsuBeatSnapView)
             {
                 cvScrollGoal = Math.Max(0, Math.Min(CvMaxScroll, cvScrollGoal - e.Delta * S(56) / 120f));
-                if (!scrollAnim.Enabled) scrollAnim.Start();
+                if (!scrollAnim.Enabled) { scrollLastMs = NowMs - 15; scrollAnim.Start(); }
             }
             else if (activePage == NavPage.Settings)
             {
                 scrollSetGoal = Math.Max(0, Math.Min(MaxSettingsScrollPx, scrollSetGoal - e.Delta * S(48) / 120f));
-                if (!scrollAnim.Enabled) scrollAnim.Start();
+                if (!scrollAnim.Enabled) { scrollLastMs = NowMs - 15; scrollAnim.Start(); }
             }
         }
 
