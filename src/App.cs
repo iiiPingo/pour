@@ -160,6 +160,17 @@ namespace Pour
                 UpdateTray();
             };
             Dl.Finished += OnFinished;
+            // the browser extension's door (Settings > Browser extension, off by default); a grab is added on this thread
+            CookieJar.Sweep();
+            var uiCtx = SynchronizationContext.Current;
+            Door = new WebDoor(() => S, g =>
+            {
+                Job j = null;
+                if (uiCtx == null) return null;
+                uiCtx.Send(_ => { try { j = Dl.AddWeb(g); } catch (Exception ex) { Log.Crash(ex); } }, null);
+                return j;
+            });
+            Door.Restart();
             osuWait.Tick += (o, e) => DeliverOsu();
             Dl.RestoreWaiting();
             if (Dl.Jobs.Any(j => j.Waiting)) osuWait.Start();
@@ -510,6 +521,36 @@ namespace Pour
             catch (Exception ex) { Log.Crash(ex); }
         }
 
+        // ------------------------------------------------------------ browser extension
+        internal WebDoor Door;
+        public string WebNote = "";
+
+        public void ToggleWebExt()
+        {
+            S.WebExt = !S.WebExt;
+            if (S.WebExt && S.WebToken.Length == 0) S.WebToken = WebDoor.NewToken();
+            S.Save();
+            Door?.Restart();
+            if (!S.WebExt) PourExtension.ShareCode(S);   // saved copies stop offering Pour
+            WebNote = S.WebExt && Door != null && !Door.Listening ? "Port " + S.WebPort + " is taken. Change webport= in settings.ini" : "";
+            if (Panel.Visible) Panel.Invalidate();
+        }
+
+        public void CopyWebCode()
+        {
+            WebNote = CopyTextToClipboard(S.WebToken) ? "Pairing code copied" : "Couldn't copy";
+            if (Panel.Visible) Panel.Invalidate();
+        }
+
+        public void GetExtension()
+        {
+            string err = PourExtension.Export(S, out string dir);
+            if (err != null) { WebNote = err; if (Panel.Visible) Panel.Invalidate(); return; }
+            WebNote = "Saved. Load it unpacked in Extensions";
+            try { Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true })?.Dispose(); } catch (Exception ex) { Log.Crash(ex); }
+            if (Panel.Visible) Panel.Invalidate();
+        }
+
         public void ChangeFolder()
         {
             using (var d = new FolderBrowserDialog { Description = "Where should Pour save downloads?", SelectedPath = S.Folder, ShowNewFolderButton = true })
@@ -554,6 +595,7 @@ namespace Pour
 
         void Exit()
         {
+            Door?.Stop();
             Dl.KillAll();
             Panel?.StopConvert();
             Panel?.StopBeatSnap();

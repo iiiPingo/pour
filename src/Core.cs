@@ -68,6 +68,10 @@ namespace Pour
         public bool KeepOnTop = false;    // the pin button: the window stays when you click away (missing or bad value = off)
         public int Zoom = 100;            // Settings > Zoom (Ctrl + wheel): 80 to 150 percent on top of the screen's own scale
         public bool Smooth = true;        // Settings > Smooth: off makes the sidebar and scrolling jump instead of glide
+        // Settings > Browser extension (off by default): the shared Refill & Pour extension hands videos to Pour on this port
+        public bool WebExt = false;
+        public int WebPort = 17346;
+        public string WebToken = "";      // made the first time the switch is turned on, then kept
         public static readonly int[] ZoomSteps = { 80, 90, 100, 110, 125, 150 };
         public static int ClampZoom(int z) => Math.Max(ZoomSteps[0], Math.Min(ZoomSteps[ZoomSteps.Length - 1], z));
         internal string SaveTo = null;    // tests only: Save() writes here instead of the real settings file
@@ -156,6 +160,9 @@ namespace Pour
                         case "keepontop": s.KeepOnTop = v == "1"; break;
                         case "zoom": if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int z)) s.Zoom = ClampZoom(z); break;
                         case "smooth": s.Smooth = v != "0"; break;
+                        case "webext": s.WebExt = v == "1"; break;
+                        case "webport": if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int wp) && wp > 1024 && wp < 65536) s.WebPort = wp; break;
+                        case "webtoken": if (System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Za-z0-9_-]{16,128}$")) s.WebToken = v; break;
                         case "lastupdate": if (long.TryParse(v, out long t)) s.LastUpdate = new DateTime(t); break;
                     }
                 }
@@ -189,7 +196,8 @@ namespace Pour
                     "osuview=" + OsuView, "osutarget=" + OsuTarget, "osumapvideo=" + B(OsuMapVideo), "osulazerapp=" + OsuLazerApp, "osulaunch=" + B(OsuLaunch),
                     "keepontop=" + B(KeepOnTop), "beatsnap=" + B(BeatSnap),
                     "zoom=" + Zoom.ToString(CultureInfo.InvariantCulture), "smooth=" + B(Smooth),
-                    "cvmode=" + (CvInPlace ? "inplace" : "copy"), "cvstable=" + B(CvStable), "cvosk=" + B(CvOsk)
+                    "cvmode=" + (CvInPlace ? "inplace" : "copy"), "cvstable=" + B(CvStable), "cvosk=" + B(CvOsk),
+                    "webext=" + B(WebExt), "webport=" + WebPort.ToString(CultureInfo.InvariantCulture), "webtoken=" + WebToken
                 }), Encoding.UTF8);
             }
             catch { }
@@ -504,6 +512,12 @@ namespace Pour
         public CancellationTokenSource Cts;
         public string Note;              // osu!: where it went
         public string HeldPath;          // osu!: downloaded, waiting for the game to be opened
+        // from the browser extension: the page it played on, the browser's own name and its sign-in cookies for that site
+        public bool FromBrowser;
+        public string Kind = "";         // hls | dash | file | page
+        public string Referer, Agent;
+        public List<WebCookie> Cookies;  // memory only; written to CookieFile for one run
+        public string CookieFile;
         public bool Waiting => HeldPath != null && State == JobState.Done;
         public bool Finished => !Active && !Waiting;
 
@@ -598,6 +612,24 @@ namespace Pour
             }
             Jobs.Insert(0, j);
             Pump();
+            return j;
+        }
+
+        // from the browser extension: one video, its own MP4/MP3 and quality, signed in as the browser is
+        public Job AddWeb(WebGrab g)
+        {
+            string url = g.Target;
+            var running = Jobs.FirstOrDefault(x => x.Active && x.Url == url);
+            if (running != null) return running;
+            var j = new Job
+            {
+                Url = url, Mp3 = g.As == "mp3", Quality = g.Quality, Playlist = false, FromBrowser = true, Kind = g.Kind,
+                Title = g.Title.Length > 0 ? g.Title : null, Referer = g.Referer.Length > 0 ? g.Referer : null,
+                Agent = g.Agent.Length > 0 ? g.Agent : null, Cookies = g.Cookies.Count > 0 ? new List<WebCookie>(g.Cookies) : null,
+            };
+            Jobs.Insert(0, j);
+            Pump();
+            Raise();
             return j;
         }
 
@@ -730,7 +762,7 @@ namespace Pour
 
         public void KillAll()
         {
-            foreach (var j in Jobs.Where(j => j.State == JobState.Running)) { j.CancelRequested = true; j.Cts?.Cancel(); KillTree(j.Proc); }
+            foreach (var j in Jobs.Where(j => j.State == JobState.Running)) { j.CancelRequested = true; j.Cts?.Cancel(); KillTree(j.Proc); CookieJar.Delete(j.CookieFile); }
         }
 
         public static void KillTree(Process p)
@@ -759,6 +791,22 @@ namespace Pour
             sb.Append('\\', bs * 2);
             sb.Append('"');
             return sb.ToString();
+        }
+
+        // a title made safe as a file name and as a yt-dlp output template (% doubled); null when nothing is left
+        internal static string SafeName(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return null;
+            var sb = new StringBuilder();
+            foreach (char c in title.Trim())
+            {
+                if (c < 32 || "<>:\"/\\|?*".IndexOf(c) >= 0) sb.Append(' ');
+                else sb.Append(c);
+            }
+            string t = System.Text.RegularExpressions.Regex.Replace(sb.ToString(), @"\s+", " ").Trim().TrimEnd('.', ' ');
+            if (t.Length > 120) t = t.Substring(0, 120).TrimEnd('.', ' ');
+            if (t.Length == 0) return null;
+            return t.Replace("%", "%%");
         }
 
         public static List<string> BuildArgs(Job j, Settings s, string ffmpegDir)
@@ -799,13 +847,20 @@ namespace Pour
                 if (!j.Mp3) a.Add("--embed-chapters");
             }
 
+            // from the browser: the page it played on and the browser's sign-in, so members-only and hotlink-protected videos work
+            if (!string.IsNullOrEmpty(j.Referer)) a.AddRange(new[] { "--referer", j.Referer });
+            if (!string.IsNullOrEmpty(j.Agent)) a.AddRange(new[] { "--user-agent", j.Agent });
+            if (!string.IsNullOrEmpty(j.CookieFile)) a.AddRange(new[] { "--cookies", j.CookieFile });
+
             if (j.Playlist)
             {
                 a.AddRange(new[] { "--yes-playlist", "-o", "%(playlist_title,playlist_id|Singles)s/%(playlist_index&{:03d} - |)s%(title).120B.%(ext)s" });
             }
             else
             {
-                a.AddRange(new[] { "--no-playlist", "-o", "%(title).150B.%(ext)s" });
+                // a stream or file from the browser has no title of its own (it would be "master" or "index"): use the page's
+                string name = j.FromBrowser && j.Kind != "page" ? SafeName(j.Title) : null;
+                a.AddRange(new[] { "--no-playlist", "-o", name != null ? name + ".%(ext)s" : "%(title).150B.%(ext)s" });
             }
 
             a.Add("--");
@@ -826,6 +881,7 @@ namespace Pour
                     j.TempDir = Path.Combine(Path.GetTempPath(), "Pour-gif-" + Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(j.TempDir);
                 }
+                if (j.Cookies != null && j.Cookies.Count > 0) j.CookieFile = CookieJar.Write(j.Cookies);
                 string args = string.Join(" ", BuildArgs(j, s, Tools.FfmpegDir).Select(Q));
                 var psi = new ProcessStartInfo(Tools.YtDlp, args)
                 {
@@ -973,6 +1029,8 @@ namespace Pour
         // only ever removes the folder this job created
         static void CleanTemp(Job j)
         {
+            CookieJar.Delete(j.CookieFile);   // the browser's sign-in never outlives the run
+            j.CookieFile = null;
             string dir = j.TempDir;
             j.TempDir = null;
             if (dir == null) return;

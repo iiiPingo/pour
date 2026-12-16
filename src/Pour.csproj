@@ -32,5 +32,6 @@
     <!-- Lexend + Noto Sans Arabic (SIL Open Font License 1.1, see src/fonts/OFL.txt) -->
     <EmbeddedResource Include="fonts\*.ttf" LogicalName="fonts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="pour.ico" LogicalName="pour.ico" />
+    <EmbeddedResource Include="..\extension\**\*" Exclude="..\extension\config.json;..\extension\README.txt" LogicalName="ext/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

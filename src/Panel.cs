@@ -2667,6 +2667,22 @@ namespace Pour
             Segmented(g, new Rectangle(par.Right - S(14) - S(130), par.Y + S(5), S(130), S(32)), new[] { "1", "2", "3", "4" }, st.Parallel - 1, "par",
                 i => { st.Parallel = i + 1; st.Save(); app.Dl.Pump(); Invalidate(); }, null, true);
 
+            // Browser extension: the shared Refill & Pour extension finds videos on pages and hands them to Pour
+            y = c.Bottom + S(7);
+            Section(g, "BROWSER", y);
+            c = Card(g, y + S(18), st.WebExt ? 3 : 1, rh);
+            ToggleRow(g, new Rectangle(c.X, c.Y, c.Width, rh), "Browser extension", st.WebExt ? "Videos found on pages can be poured" : "Let the Refill & Pour extension send videos here", "webext", st.WebExt,
+                app.ToggleWebExt);
+            if (st.WebExt)
+            {
+                var code = new Rectangle(c.X, c.Y + rh, c.Width, rh);
+                RowText(g, code, "Pairing code", app.WebNote.Length > 0 ? app.WebNote : "Pairs the extension with Pour", S(92));
+                SmallButton(g, new Rectangle(code.Right - S(14) - S(72), code.Y + S(7), S(72), S(28)), "Copy", "webcode", app.CopyWebCode);
+                var get = new Rectangle(c.X, c.Y + rh * 2, c.Width, rh);
+                RowText(g, get, "Get the extension", "Chrome, Edge or Brave, already paired", S(112));
+                SmallButton(g, new Rectangle(get.Right - S(14) - S(92), get.Y + S(7), S(92), S(28)), "Save it", "webget", app.GetExtension);
+            }
+
             // App
             y = c.Bottom + S(7);
             Section(g, "APP", y);

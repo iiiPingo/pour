@@ -1,0 +1,123 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body class="dark">
+  <div class="grain" aria-hidden="true"></div>
+
+  <header>
+    <div class="logo"><img src="icons/icon32.png" alt=""></div>
+    <div class="who">
+      <b>Refill &amp; Pour</b>
+      <div id="status" class="status"><i id="dot" class="dot"></i><span id="statusText">Looking for Refill</span></div>
+    </div>
+  </header>
+
+  <label class="hero" id="hero">
+    <div class="hero-text">
+      <b>Send downloads to Refill</b>
+      <span id="heroSub">Downloads you start here go to Refill.</span>
+    </div>
+    <span class="switch big"><input id="enabled" type="checkbox"><span></span></span>
+  </label>
+
+  <div class="note" id="pairNote" hidden>
+    <b>The pairing code doesn't match</b>
+    <span>Copy it from Refill &gt; Settings &gt; Downloads and paste it on the Settings tab.</span>
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tabActivity" class="on" aria-selected="true">Activity</button>
+    <button role="tab" id="tabSettings" aria-selected="false">Settings</button>
+    <i class="slider" aria-hidden="true"></i>
+  </nav>
+
+  <main id="activity">
+    <section id="videosBox" hidden>
+      <h2>Videos on this page</h2>
+      <ul id="videos" class="list"></ul>
+      <div id="videosEmpty" class="empty small" hidden>
+        <b>No video found yet</b>
+        <span id="videosEmptyText">Play the video for a second, then open this again.</span>
+      </div>
+    </section>
+    <section id="liveBox" hidden>
+      <h2>In Refill now</h2>
+      <ul id="live" class="list"></ul>
+    </section>
+    <section>
+      <div class="head">
+        <h2>History</h2>
+        <button id="clear" class="ghost" hidden>Clear history</button>
+      </div>
+      <ul id="history" class="list"></ul>
+      <div id="empty" class="empty">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+        <b>Nothing handed over yet</b>
+        <span>Downloads this browser sends to Refill show up here.</span>
+      </div>
+      <div id="historyOff" class="empty" hidden>
+        <b>History is off</b>
+        <span>Turn on Keep a history on the Settings tab to list what this browser hands over.</span>
+      </div>
+    </section>
+  </main>
+
+  <main id="settings" hidden>
+    <section class="card">
+      <label class="opt">
+        <div><b>Right-click menu</b><span>Adds Download with Refill to links, pictures and pages.</span></div>
+        <span class="switch"><input id="menus" type="checkbox"><span></span></span>
+      </label>
+      <label class="opt">
+        <div><b>Badge on the button</b><span>A tick on the Refill button each time a download goes over.</span></div>
+        <span class="switch"><input id="badge" type="checkbox"><span></span></span>
+      </label>
+      <label class="opt">
+        <div><b>Keep a history</b><span>Lists what this browser hands over. It stays in this browser.</span></div>
+        <span class="switch"><input id="keepHist" type="checkbox"><span></span></span>
+      </label>
+      <label class="opt">
+        <div><b>Let the browser keep small files</b><span id="smallSub">Files under a size stay with the browser.</span></div>
+        <span class="switch"><input id="small" type="checkbox"><span></span></span>
+      </label>
+      <div class="opt sub" id="smallRow" hidden>
+        <span>Smaller than</span>
+        <div class="unit"><input id="minMB" type="number" min="1" max="100000" step="1"><i>MB</i></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <label class="opt">
+        <div><b>Find videos on pages</b><span id="grabSub">Off. Turn on to save videos you watch with Pour or Refill.</span></div>
+        <span class="switch"><input id="grab" type="checkbox"><span></span></span>
+      </label>
+      <label class="opt" id="pillRow" hidden>
+        <div><b>Download button on videos</b><span>Shows when you point at a big video.</span></div>
+        <span class="switch"><input id="pill" type="checkbox"><span></span></span>
+      </label>
+      <div class="opt sub" id="sendRow" hidden>
+        <span>Send plain video files to</span>
+        <div class="seg" role="radiogroup" aria-label="Send plain video files to">
+          <button id="sendAuto" role="radio" data-v="auto">Auto</button><button id="sendPour" role="radio" data-v="pour">Pour</button><button id="sendRefill" role="radio" data-v="refill">Refill</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <b class="label">Pairing code</b>
+      <div class="pair"><input id="token" type="text" spellcheck="false" autocomplete="off" placeholder="Paste the code from Refill"><button id="save" class="primary">Save</button></div>
+      <span class="hint" id="pairHint">Only needed if you made a new code in Refill &gt; Settings &gt; Downloads.</span>
+    </section>
+
+    <section class="card">
+      <b class="label">Pour pairing code</b>
+      <div class="pair"><input id="pourToken" type="text" spellcheck="false" autocomplete="off" placeholder="Paste the code from Pour"><button id="pourSave" class="primary">Save</button></div>
+      <span class="hint" id="pourHint">Pour &gt; Settings &gt; Browser extension. Streams and MP3 go to Pour.</span>
+    </section>
+  </main>
+<script src="popup.js"></script>
+</body>
+</html>

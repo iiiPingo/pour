@@ -26,6 +26,13 @@ namespace Pour
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
             CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
             BsRedirect(Path.Combine(Path.GetFullPath(dir), "beatsnap-data"));    // never the real BeatSnap folder or presets
+            if (args.Length > 1 && args[1] == "web")
+            {
+                try { WebDoorTests(dir); } catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
+                o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
+                File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
+                return fails;
+            }
             if (args.Length > 1 && (args[1] == "premium" || args[1] == "ui"))
             {
                 // "ui": the window tests alone, for machines without PowerShell (the convert tests need it)
@@ -35,7 +42,7 @@ namespace Pour
                 File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
                 return fails;
             }
-            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); BeatSnapTests(dir); SharedFeatureTests(dir); MotionTests(dir); }
+            try { Logic(); DragCopyArabicTests(dir); SkinColourTests(); ConvertTests(dir); Pictures(dir); PinTests(dir); BeatSnapTests(dir); SharedFeatureTests(dir); MotionTests(dir); WebDoorTests(dir); }
             catch (Exception ex) { o.WriteLine("CRASH " + ex); fails++; }
             o.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             File.WriteAllText(Path.Combine(dir, "results.txt"), o.ToString());
