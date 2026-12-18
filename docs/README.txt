@@ -1,6 +1,12 @@
 Pour - video & audio downloader for your tray
 =============================================
 
+NEW IN 1.14.0
+- Smooth really animates now: hovers fade, the side menu highlight slides to the page you pick, pages fade in and scrolling eases. Turn it off in Settings and everything snaps.
+- Bigger icons in the side menu, and text sits exactly in the middle of its buttons.
+- Settings > Appearance has theme cards (Dark, OLED, Light) and an accent colour row with your own colour picker.
+- Browser extension door (off until you turn it on in Settings > Browser): the Refill & Pour extension can send the video on a page to Pour, with its MP4 or MP3 choice and quality. It uses a pairing code, only answers this PC, and a browser sign-in is used for that one download and then deleted.
+
 NEW IN 1.13.0
 - New premium look: a deep gradient page, glass cards, lit accent buttons and sharp drawn icons in Dark, OLED and Light.
 - Zoom from 80% to 150% in Settings or with Ctrl and the mouse wheel. It stays sharp on screens with different scaling.
