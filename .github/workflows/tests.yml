@@ -39,8 +39,10 @@ jobs:
         shell: pwsh
         run: |
           $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath','Machine')
-          New-Item -ItemType Directory -Force test-logs/pour | Out-Null
-          $p = Start-Process ./tests/bin/Release/net48/PourTests.exe -ArgumentList 'test-logs/pour' -Wait -PassThru
+          New-Item -ItemType Directory -Force test-logs/pour, out/tests | Out-Null
+          # the tests find src two folders above the exe, and compare full paths
+          Copy-Item tests/bin/Release/net48/* out/tests -Recurse -Force
+          $p = Start-Process ./out/tests/PourTests.exe -ArgumentList ('"{0}"' -f (Resolve-Path test-logs/pour).Path) -Wait -PassThru
           Get-Content test-logs/pour/results.txt
           exit $p.ExitCode
       - name: Upload test logs
