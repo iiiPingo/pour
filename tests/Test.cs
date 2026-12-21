@@ -1346,9 +1346,18 @@ namespace Pour
                 SourceHint = OsuSource.Stable
             });
             SavePage(p, Path.Combine(dir, "osu-dark.png"), NavPage.Osu);
+            Check("osu! Render page exposes Render, Render & open, Render as link, and Browse buttons",
+                p.HasHitForTest("osurender") && p.HasHitForTest("osurenderopen")
+                && p.HasHitForTest("osurenderlink") && p.HasHitForTest("osubrowse"));
 
-            // Render & open intent state handling
-            p.BeginRenderIntentForTest(true);
+            // Render / Render & open intent state handling
+            Check("Render without open does not set openWhenDone",
+                !PourPanel.ShouldOpenAfterRender(OsuRenderAction.SaveOnly)
+                && PourPanel.ShouldOpenAfterRender(OsuRenderAction.OpenWhenDone)
+                && !PourPanel.ShouldOpenAfterRender(OsuRenderAction.AsLink));
+            p.BeginRenderIntentForTest(PourPanel.ShouldOpenAfterRender(OsuRenderAction.SaveOnly));
+            Check("SaveOnly render finishes without opening", !p.OsuOpenWhenDoneForTest && !p.FinishRenderIntentForTest());
+            p.BeginRenderIntentForTest(PourPanel.ShouldOpenAfterRender(OsuRenderAction.OpenWhenDone));
             Check("Render & open state tracks openWhenDone flag", p.OsuOpenWhenDoneForTest);
             Check("Render & open finishes and clears flag", p.FinishRenderIntentForTest() && !p.OsuOpenWhenDoneForTest);
 

@@ -15,7 +15,7 @@ using Timer = System.Windows.Forms.Timer;
 namespace Pour
 {
     enum NavPage { Downloads, Osu, Settings }
-    enum OsuRenderAction { OpenWhenDone, AsLink }
+    enum OsuRenderAction { SaveOnly, OpenWhenDone, AsLink }
 
     sealed class DropdownItem
     {
@@ -239,7 +239,7 @@ namespace Pour
         // Segoe Fluent Icons
         const string GSettings = "\uE713", GFolder = "\uE8B7", GPaste = "\uE77F", GCheck = "\uE73E", GCancel = "\uE711",
             GPlay = "\uE768", GRetry = "\uE72C", GDownload = "\uE896", GGame = "\uE7FC", GCopy = "\uE8C8", GChevron = "\uE70D",
-            GBack = "\uE72B", GLink = "\uE71B", GAdd = "\uE710";
+            GBack = "\uE72B", GLink = "\uE71B", GAdd = "\uE710", GVideo = "\uE714";
 
         readonly App app;
         float s, dpi = 1f;   // s = this screen's scale x Settings > Zoom
@@ -1398,7 +1398,7 @@ namespace Pour
             osuCts?.Dispose();
             osuCts = new CancellationTokenSource();
             SyncMadeDir();
-            osuOpenWhenDone = action == OsuRenderAction.OpenWhenDone;
+            osuOpenWhenDone = ShouldOpenAfterRender(action);
             osuUploading = false;
             osuIsError = false;
             osuOutputPath = null;
@@ -1661,13 +1661,14 @@ namespace Pour
                 Theme.Tile(g, r, down ? Theme.Glass(Theme.CardHover) : Theme.Between(rest, Theme.Selected, t), S(9), s);
             }
             var tf = compact ? fSmall : fBold;
-            int tw = TextRenderer.MeasureText(g, text, tf, Size.Empty, Measure).Width;
+            bool hasText = !string.IsNullOrEmpty(text);
+            int tw = hasText ? TextRenderer.MeasureText(g, text, tf, Size.Empty, Measure).Width : 0;
             int iconW = S(15);
-            int iconGap = compact || r.Width < S(130) ? S(5) : S(7);
+            int iconGap = hasText ? (compact || r.Width < S(130) ? S(5) : S(7)) : 0;
             int iw = glyph == null ? 0 : iconW + iconGap;
             int x = r.X + Math.Max(S(6), (r.Width - tw - iw) / 2);
             if (glyph != null) Icons.Glyph(g, glyph, fIconSmall, new Rectangle(x, r.Y, iconW, r.Height), fg);
-            Centre.Text(g, text, tf, new Rectangle(x + iw, r.Y, Math.Min(tw + S(2), Math.Max(1, r.Right - S(6) - x - iw)), r.Height), fg, L);
+            if (hasText) Centre.Text(g, text, tf, new Rectangle(x + iw, r.Y, Math.Min(tw + S(2), Math.Max(1, r.Right - S(6) - x - iw)), r.Height), fg, L);
             if (enabled) AddHit(r, key, click, null, tipText);
         }
 
@@ -2168,16 +2169,18 @@ namespace Pour
                 }
             }
 
-            // 3-button action row: Render & open | Render as link | Browse
+            // Action row: Render | Render & open | Render as link | Browse
             y = card.Bottom + S(8);
             bool busy = OsuEngine.IsBusy || osuUploading || osuInstalling;
             bool canRender = !busy && loadedReplay != null && loadedReplay.IsStandard;
             int agap = S(6);
-            int browseW = S(96);
-            int remW = CW - browseW - agap * 2;
-            int openW = remW / 2;
-            int linkW = remW - openW;
-            var openBtn = new Rectangle(CX, y, openW, S(38));
+            int browseW = S(38);
+            int remW = CW - browseW - agap * 3;
+            int renderW = (int)Math.Round(remW * 0.27);
+            int openW = (int)Math.Round(remW * 0.37);
+            int linkW = remW - renderW - openW;
+            var renderBtn = new Rectangle(CX, y, renderW, S(38));
+            var openBtn = new Rectangle(renderBtn.Right + agap, y, openW, S(38));
             var linkBtn = new Rectangle(openBtn.Right + agap, y, linkW, S(38));
             var browseBtn = new Rectangle(linkBtn.Right + agap, y, browseW, S(38));
 
@@ -2188,9 +2191,10 @@ namespace Pour
             }
             else
             {
-                Button(g, openBtn, "Render & open", GPlay, "osurenderopen", () => StartOsuRender(OsuRenderAction.OpenWhenDone), true, canRender, true);
+                Button(g, renderBtn, "Render", GVideo, "osurender", () => StartOsuRender(OsuRenderAction.SaveOnly), true, canRender, true, false, "Render MP4 without opening");
+                Button(g, openBtn, "Render & open", GPlay, "osurenderopen", () => StartOsuRender(OsuRenderAction.OpenWhenDone), false, canRender, true);
                 Button(g, linkBtn, "Render as link", GLink, "osurenderlink", () => StartOsuRender(OsuRenderAction.AsLink), false, canRender, true);
-                Button(g, browseBtn, "Browse", GFolder, "osubrowse", BrowseReplay, false, true, true);
+                Button(g, browseBtn, "", GFolder, "osubrowse", BrowseReplay, false, true, true, false, "Browse for .osr replay");
             }
 
             // Progress / Setup / Output strip
@@ -3030,6 +3034,8 @@ namespace Pour
             lastSeenAutoWriteUtc = baselineWriteUtc;
             manualReplaySelected = true;
         }
+        internal static bool ShouldOpenAfterRender(OsuRenderAction action) => action == OsuRenderAction.OpenWhenDone;
+        internal bool HasHitForTest(string key) => hits.Any(h => h.Key == key);
         internal bool OsuOpenWhenDoneForTest => osuOpenWhenDone;
         internal void BeginRenderIntentForTest(bool openWhenDone) => osuOpenWhenDone = openWhenDone;
         internal bool FinishRenderIntentForTest()
