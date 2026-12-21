@@ -1,0 +1,40 @@
+name: tests
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        id: build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test-logs | Out-Null
+          dotnet build src -c Release 2>&1 | Tee-Object -Append test-logs/build.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build tests -c Release 2>&1 | Tee-Object -Append test-logs/build.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Tests
+        id: t_pour
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test-logs/pour | Out-Null
+          $p = Start-Process ./tests/bin/Release/net48/PourTests.exe -ArgumentList 'test-logs/pour' -Wait -PassThru
+          Get-Content test-logs/pour/results.txt
+          exit $p.ExitCode
+      - name: Upload test logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: test-logs/
+          if-no-files-found: warn
