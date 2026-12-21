@@ -1,6 +1,10 @@
 Pour - video & audio downloader for your tray
 =============================================
 
+NEW IN 1.14.1
+- osu! Mode Render tab now has a plain "Render" button next to "Render & open" and "Render as link", so you can render and save an MP4 without opening your video player afterwards.
+- Browse moved to a compact folder icon button on the same row.
+
 NEW IN 1.14.0
 - Smooth really animates now: hovers fade, the side menu highlight slides to the page you pick, pages fade in and scrolling eases. Turn it off in Settings and everything snaps.
 - Bigger icons in the side menu, and text sits exactly in the middle of its buttons.
