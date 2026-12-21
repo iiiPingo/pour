@@ -23,6 +23,7 @@ namespace Pour
         static int Main(string[] args)
         {
             string dir = args.Length > 0 ? args[0] : ".";
+            Settings.FilePathOverride = Path.GetFullPath(Path.Combine(dir, "test-settings.ini"));   // never the real settings.ini
             Log.Path = Path.GetFullPath(Path.Combine(dir, "crash.log"));   // never the real one
             CvRedirect(Path.Combine(Path.GetFullPath(dir), "convert-data"));    // never the real skin, preset or backup folders
             BsRedirect(Path.Combine(Path.GetFullPath(dir), "beatsnap-data"));    // never the real BeatSnap folder or presets
@@ -51,6 +52,8 @@ namespace Pour
 
         static void Logic()
         {
+            string realSettings = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour", "settings.ini"));
+            Check("tests never touch real settings.ini", !string.Equals(Path.GetFullPath(Settings.FilePath), realSettings, StringComparison.OrdinalIgnoreCase));
             Check("Lexend Medium loads", AppFonts.Medium != null);
             Check("Lexend Bold loads", AppFonts.Bold != null);
             Check("link keeps no trailing comma", Fmt.AnyUrls("see https://a.com/x, ok")[0] == "https://a.com/x");

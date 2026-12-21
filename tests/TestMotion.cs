@@ -13,7 +13,7 @@ namespace Pour
     {
         static void MotionTests(string dir)
         {
-            var st = new Settings { OsuMode = true };
+            var st = new Settings { OsuMode = true, SaveTo = Path.Combine(dir, "motion-settings.ini") };
             var app = new App(st, null);
             var p = app.Panel;
             var h = p.Handle;

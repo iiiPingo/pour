@@ -103,7 +103,8 @@ namespace Pour
         public bool FirstRun;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pour");
-        internal static string FilePath => Path.Combine(Dir, "settings.ini");
+        internal static string FilePathOverride { get; set; }   // tests only: redirects all Settings.Load() / Save() away from %APPDATA%\Pour
+        internal static string FilePath => FilePathOverride ?? Path.Combine(Dir, "settings.ini");
 
         public static Settings Load() => Load(FilePath);
 
