@@ -1,38 +1,24 @@
 <p align="center"><img src="docs/logo.png" width="96" alt="Pour logo"></p>
 <h1 align="center">Pour</h1>
-<p align="center">A video and audio downloader for the Windows tray, powered by yt-dlp.</p>
-<p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
+<p align="center">A video and audio downloader for the Windows tray.</p>
+<p align="center"><a href="../../releases/latest"><b>Download Pour</b></a></p>
 
-## Features
-- MP4 or MP3 in Best / 2K / 1080p / 720p, or a GIF of any part up to 60 seconds.
-- Copy a link anywhere and click the notification, or press **Ctrl+Alt+D**.
-- Queue with 1 to 4 downloads at once. Playlists get their own folder.
-- Sets up yt-dlp and ffmpeg on first run and keeps yt-dlp updated.
-- Paste an osu! map or skin link to import it into lazer or stable. Optional osu! Mode renders your latest replay to MP4.
-- osu! Mode also mixes skins: swap hitsounds, cursor or interface between them, save presets and apply tweaks. An optional BeatSnap add-on makes practice versions of maps.
-- Dark, OLED and Light themes with a deep gradient look, and they follow Minibar's "Apply theme to all apps".
-- Zoom from 80% to 150% (Settings, or Ctrl + mouse wheel), sharp on every screen even when they use different scaling.
+## What it does
+- MP4 or MP3 up to 2K, or a GIF of any part up to 60 seconds.
+- Copy a link and click the notification, or press Ctrl+Alt+D.
+- Queue several downloads. Playlists get their own folder.
+- osu! tools: import maps and skins, render replays and mix skins.
+
+## Requirements
+Windows 10 or 11.
 
 ## Install
-Get it from [Minibar](https://github.com/iiiPingo/minibar), or download the zip from [Releases](../../releases/latest), unzip it into its own folder and run `Pour.exe`. If SmartScreen warns, click **More info > Run anyway** (the exe is unsigned).
+Get it from [Minibar](https://github.com/iiiPingo/minibar), or download the zip from [Releases](../../releases/latest), unzip it into its own folder and run `Pour.exe`. The first launch downloads yt-dlp and ffmpeg (about 150 MB, once).
 
-The first launch downloads yt-dlp and ffmpeg (about 150 MB, once). Release notes are on the [Releases](../../releases) page.
-
-## Build
-C# WinForms, .NET Framework 4.8.
-```
-cd src
-dotnet build -c Release
-```
-On Linux it builds against Mono (`mono-devel`).
+If Windows SmartScreen warns, click **More info > Run anyway** (the app is not code-signed).
 
 ## Credits
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) do the heavy lifting. They are downloaded at runtime, not bundled.
-
-## Third-party
-- [Lexend](https://fonts.google.com/specimen/Lexend) and [Noto Sans Arabic](https://fonts.google.com/noto/specimen/Noto+Sans+Arabic), SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
-- BeatSnap is by [ISdook](https://github.com/ISdook/osu-beatsnap), based on [osu-trainer](https://github.com/FunOrange/osu-trainer) by FunOrange (both MIT).
-- Installing BeatSnap downloads [ProcessMemoryDataFinder and OsuMemoryDataProvider](https://github.com/Piotrekol/ProcessMemoryDataFinder) (GPL-3.0) and [oppai-ng](https://github.com/Francesco149/oppai-ng) (public domain). They are not bundled.
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org), downloaded at runtime. BeatSnap by [ISdook](https://github.com/ISdook/osu-beatsnap), based on [osu-trainer](https://github.com/FunOrange/osu-trainer) by FunOrange (both MIT). BeatSnap also downloads [ProcessMemoryDataFinder](https://github.com/Piotrekol/ProcessMemoryDataFinder) (GPL-3.0) and [oppai-ng](https://github.com/Francesco149/oppai-ng) (public domain). These are not bundled. Lexend and Noto Sans Arabic fonts: SIL OFL 1.1.
 
 ## License
 PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`.
